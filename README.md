@@ -4,6 +4,14 @@
 
 **English summary.** Telemt WEB gives NX Panel administrators a web interface for an existing Telemt server. Open it from the NX addons list to issue or revoke Telegram WEB proxy links, generate QR codes, and check active sessions and traffic history.
 
+## Установка с нуля в 0.4.0
+
+Режим **«Установить новый Telemt»** подготовлен в ветке [`managed-telemt`](https://github.com/bitplain/telemt-web/tree/managed-telemt). Установщик сам скачивает Telemt, создаёт конфигурацию WEB и локального Control API, запускает службы, выпускает HTTPS-сертификаты через ACME и создаёт первый профиль. После регистрации его ссылку и QR-код можно открыть в аддоне.
+
+В мастере задаются домены, порт админки и данные GitHub OAuth. Доменам нужны A-записи на выбранный сервер, а серверу — доступные TCP 80, 443 и порт админки. В [опубликованном релизе v0.3.0](https://github.com/bitplain/telemt-web/releases/tag/v0.3.0) доступно подключение готового Telemt.
+
+**English summary.** The upcoming 0.4.0 release adds managed installation. It installs Telemt on a clean host, configures WEB and automatic HTTPS, and creates the first proxy profile.
+
 ## Что потребуется
 
 - Linux amd64 или arm64 с systemd и Python 3.9+. Для самостоятельной загрузки с GitHub нужны curl и OpenSSL 3+ для проверки подписи релиза.
