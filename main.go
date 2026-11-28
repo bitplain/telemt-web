@@ -86,7 +86,7 @@ func run(args []string, out io.Writer) error {
 		return err
 	}
 	if len(args) == 2 && args[0] == "check-certificate" {
-		return checkAdminCertificateFile(args[1])
+		return checkPanelCertificateFile(args[1])
 	}
 	checkConfig := len(args) == 1 && args[0] == "check-config"
 	if len(args) != 0 && !checkConfig {
@@ -141,6 +141,11 @@ func serve(config runtimeConfig) error {
 		Healthy: func() error {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
+			if config.webUpstream != nil {
+				if err := app.telemt.checkWriteAccess(ctx); err != nil {
+					return err
+				}
+			}
 			if _, err := app.telemt.List(ctx); err != nil {
 				return errors.New("Telemt API unavailable")
 			}
@@ -175,11 +180,22 @@ func serve(config runtimeConfig) error {
 		_, _ = w.Write(js)
 	})
 	handler := securityHeaders(mux)
-	if config.httpsMode == web.HTTPSPanel {
+	if config.httpsMode != web.HTTPSOff {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		listener := panelHTTPS(config.publicHost, stateDir, extension)
-		return listener.Serve(ctx, config.bind, directHTTPSHandler(handler))
+		handler = directHTTPSHandler(handler)
+		if config.httpsMode == web.HTTPSACMEHTTP {
+			return serveManagedACME(ctx, config, stateDir, handler)
+		}
+		webHost := ""
+		if config.webUpstream != nil {
+			webHost = config.telemt.webHost
+		}
+		listener := panelHTTPS(config.publicHost, webHost, stateDir, extension)
+		if config.webUpstream != nil {
+			return serveManagedHTTPS(ctx, listener, config, handler)
+		}
+		return listener.Serve(ctx, config.bind, handler)
 	}
 	server := &http.Server{
 		Addr:              config.bind,
@@ -193,11 +209,11 @@ func serve(config runtimeConfig) error {
 	return server.ListenAndServe()
 }
 
-func panelHTTPS(host, stateDir string, extension *addon.Addon) *web.TLS {
+func panelHTTPS(adminHost, webHost, stateDir string, extension *addon.Addon) *web.TLS {
 	return &web.TLS{
 		Mode: web.HTTPSPanel, Dir: stateDir,
-		Panel: adminCertificateSource{source: extension, host: host},
-		Host:  func() string { return host },
+		Panel: panelCertificateSource{source: extension, adminHost: adminHost, webHost: webHost},
+		Host:  func() string { return adminHost },
 	}
 }
 

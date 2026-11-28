@@ -20,13 +20,21 @@ import (
 )
 
 type runtimeConfig struct {
-	bind       string
-	httpsMode  string
-	publicHost string
-	timeZone   *time.Location
-	github     *githubOAuth
-	telemt     *telemtClient
+	bind        string
+	httpsMode   string
+	publicHost  string
+	timeZone    *time.Location
+	github      *githubOAuth
+	telemt      *telemtClient
+	webUpstream *url.URL
+	acme        acmeOptions
 }
+
+const (
+	managedTelemtMode  = "new"
+	existingTelemtMode = "existing"
+	managedWebPort     = 443
+)
 
 func optionOr(name, defaultValue string) string {
 	if value := os.Getenv(name); value != "" {
@@ -66,6 +74,36 @@ func adminOrigin(raw string) (*url.URL, error) {
 		host = net.JoinHostPort(host, strconv.Itoa(port))
 	}
 	return &url.URL{Scheme: "https", Host: host}, nil
+}
+
+func loopbackHTTPOrigin(raw string) (*url.URL, error) {
+	invalid := errors.New("expected a loopback HTTP origin with an explicit port")
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || !net.ParseIP(u.Hostname()).IsLoopback() ||
+		(u.Path != "" && u.Path != "/") || u.RawPath != "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
+		return nil, invalid
+	}
+	if _, err := portNumber(u.Port()); err != nil {
+		return nil, invalid
+	}
+	u.Path = ""
+	return u, nil
+}
+
+func managedWebHost(adminHost string) (string, error) {
+	switch optionOr("NX_OPT_TELEMT_MODE", existingTelemtMode) {
+	case existingTelemtMode:
+		return "", nil
+	case managedTelemtMode:
+		host := strings.ToLower(os.Getenv("NX_OPT_WEB_HOST"))
+		if !validWebHostname(host) || host == adminHost {
+			return "", errors.New("managed Telemt requires an NX_OPT_WEB_HOST DNS hostname different from the admin hostname")
+		}
+		return host, nil
+	default:
+		return "", errors.New("NX_OPT_TELEMT_MODE must be existing or new")
+	}
 }
 
 func credential(name string) (string, error) {
@@ -117,17 +155,17 @@ func loadRuntimeConfig() (runtimeConfig, error) {
 	defaultAddress := "127.0.0.1"
 	switch httpsMode {
 	case web.HTTPSOff:
-	case web.HTTPSPanel:
+	case web.HTTPSPanel, web.HTTPSACMEHTTP:
 		publicPort := origin.Port()
 		if publicPort == "" {
 			publicPort = "443"
 		}
 		if publicPort != strconv.Itoa(port) {
-			return config, errors.New("NX_OPT_PUBLIC_URL port must match NX_OPT_PORT in panel HTTPS mode")
+			return config, errors.New("NX_OPT_PUBLIC_URL port must match NX_OPT_PORT when the addon serves HTTPS")
 		}
 		defaultAddress = "0.0.0.0"
 	default:
-		return config, errors.New("NX_OPT_HTTPS must be panel or off")
+		return config, errors.New("NX_OPT_HTTPS must be panel, acme-http or off")
 	}
 	address, err := netip.ParseAddr(optionOr("NX_OPT_LISTEN", defaultAddress))
 	if err != nil || address.Zone() != "" {
@@ -135,6 +173,30 @@ func loadRuntimeConfig() (runtimeConfig, error) {
 	}
 	if httpsMode == web.HTTPSOff && !address.IsLoopback() {
 		return config, errors.New("NX_OPT_LISTEN must be a loopback address when NX_OPT_HTTPS is off")
+	}
+	webHost, err := managedWebHost(origin.Hostname())
+	if err != nil {
+		return config, err
+	}
+	var acmeConfig acmeOptions
+	if httpsMode == web.HTTPSACMEHTTP {
+		if webHost == "" || port == 80 {
+			return config, errors.New("acme-http requires managed Telemt and an admin port other than TCP 80")
+		}
+		acmeConfig, err = loadACMEOptions()
+		if err != nil {
+			return config, err
+		}
+	}
+	var webUpstream *url.URL
+	if webHost != "" {
+		if httpsMode == web.HTTPSOff || port == managedWebPort {
+			return config, errors.New("managed Telemt requires panel or acme-http HTTPS and an admin port other than TCP 443")
+		}
+		webUpstream, err = loopbackHTTPOrigin(os.Getenv("NX_OPT_TELEMT_WEB_UPSTREAM"))
+		if err != nil || webUpstream.Hostname() != "127.0.0.1" {
+			return config, errors.New("NX_OPT_TELEMT_WEB_UPSTREAM must be an HTTP origin on 127.0.0.1 with an explicit port")
+		}
 	}
 	timeZone, err := time.LoadLocation(optionOr("NX_OPT_TIME_ZONE", "UTC"))
 	if err != nil || timeZone == time.Local {
@@ -152,9 +214,20 @@ func loadRuntimeConfig() (runtimeConfig, error) {
 	if telemt.configErr != nil {
 		return config, telemt.configErr
 	}
+	if webUpstream != nil {
+		control, err := loopbackHTTPOrigin(telemt.baseURL)
+		if err != nil {
+			return config, err
+		}
+		controlPort, _ := portNumber(control.Port())
+		webPort, _ := portNumber(webUpstream.Port())
+		if webPort == controlPort {
+			return config, errors.New("the managed Telemt WEB upstream and Control API must use different ports")
+		}
+	}
 	return runtimeConfig{
 		bind: net.JoinHostPort(address.String(), strconv.Itoa(port)), timeZone: timeZone,
 		httpsMode: httpsMode, publicHost: origin.Hostname(),
-		github: github, telemt: telemt,
+		github: github, telemt: telemt, webUpstream: webUpstream, acme: acmeConfig,
 	}, nil
 }
