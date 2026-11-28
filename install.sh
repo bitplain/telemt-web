@@ -100,6 +100,8 @@ GITHUB_OPTIONS = {
     "github_client_secret": "clientSecret",
     "github_user_id": "allowedUserId",
 }
+LOGIN_OPTIONS = {"enable_password", "enable_github", "admin_username", "admin_password"}
+LOGIN_SETTINGS = (LOGIN_OPTIONS - {"admin_password"}) | {"admin_password_hash", "github_oauth"}
 UNIT_TEXT = f"""[Unit]
 Description=Telemt WEB addon for NX Panel
 After=network.target
@@ -110,7 +112,6 @@ DynamicUser=yes
 StateDirectory={STATE_PATH.name}
 StateDirectoryMode=0700
 EnvironmentFile={CURRENT}/runtime.env
-LoadCredential=github_oauth:{CURRENT}/credentials/github_oauth
 LoadCredential=telemt_auth:{CURRENT}/credentials/telemt_auth
 ExecStart={CURRENT}/{BINARY}
 Restart=on-failure
@@ -191,7 +192,7 @@ def private_json(path):
             config = json.loads(raw)
         except (ValueError, UnicodeError):
             raise InstallError("configuration contains invalid JSON") from None
-    if not isinstance(config, dict) or set(config) - set(OPTION_NAMES) - PROXY_OPTIONS - GENERATED_PROXY_OPTIONS - PRIVATE_ACME_OPTIONS - {"github_oauth", "telemt_auth"}:
+    if not isinstance(config, dict) or set(config) - set(OPTION_NAMES) - PROXY_OPTIONS - GENERATED_PROXY_OPTIONS - PRIVATE_ACME_OPTIONS - LOGIN_SETTINGS - {"admin_password", "telemt_auth"}:
         raise InstallError("configuration contains unknown fields")
     return config
 
@@ -299,7 +300,7 @@ def read_options(config, options):
     github = dict(github)
     for option in options:
         key, sep, value = option.partition("=")
-        if not sep or key not in {*OPTION_NAMES, *PROXY_OPTIONS, *GITHUB_OPTIONS, "telemt_auth"}:
+        if not sep or key not in {*OPTION_NAMES, *PROXY_OPTIONS, *GITHUB_OPTIONS, *LOGIN_OPTIONS, "telemt_auth"}:
             raise InstallError("unknown or invalid installation option")
         if key == "github_user_id":
             if not re.fullmatch(r"[1-9][0-9]{0,18}", value) or int(value) > 9223372036854775807:
@@ -310,6 +311,62 @@ def read_options(config, options):
         else:
             config[key] = value
     config["github_oauth"] = github
+
+
+def login_enabled(config, key, default):
+    value = config.get(key, default)
+    if type(value) is bool:
+        return value
+    if value in ("true", "false"):
+        return value == "true"
+    raise InstallError(f"{key} must be true or false")
+
+
+def hash_admin_password(binary, password):
+    if not isinstance(password, str):
+        raise InstallError("admin_password must be a password string")
+    hashed = subprocess.run(
+        [str(binary), "hash-password"], input=password.encode("utf-8"), env={},
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30,
+    )
+    digest = hashed.stdout.strip()
+    if hashed.returncode != 0 or not re.fullmatch(rb"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}", digest):
+        raise InstallError("could not hash admin_password; use at least 10 characters and at most 72 UTF-8 bytes")
+    return digest.decode("ascii")
+
+
+def configure_login(config, stage, cred_dir):
+    password = config.pop("admin_password", None)
+    local = login_enabled(config, "enable_password", password is not None or bool(config.get("admin_password_hash")))
+    github = login_enabled(config, "enable_github", bool(config["github_oauth"]) or not local)
+    if not local and not github:
+        raise InstallError("enable at least one authentication method")
+    config["enable_password"] = local
+    config["enable_github"] = github
+    if password is not None and not local:
+        raise InstallError("admin_password requires enable_password=true")
+    if local:
+        if password is not None:
+            config["admin_password_hash"] = hash_admin_password(stage / BINARY, password)
+        digest = config.get("admin_password_hash")
+        if not isinstance(digest, str) or not digest:
+            raise InstallError("admin_password is required when enabling local sign-in")
+        username = config.setdefault("admin_username", "admin")
+        (cred_dir / "admin_password").write_text(
+            json.dumps({"username": username, "passwordHash": digest}), encoding="utf-8"
+        )
+    if github:
+        (cred_dir / "github_oauth").write_text(json.dumps(config["github_oauth"]), encoding="utf-8")
+    return {"NX_OPT_ENABLE_PASSWORD": str(local).lower(), "NX_OPT_ENABLE_GITHUB": str(github).lower()}
+
+
+def login_unit_text(env):
+    credentials = [
+        f"LoadCredential={name}:{CURRENT}/credentials/{name}\n"
+        for option, name in (("NX_OPT_ENABLE_PASSWORD", "admin_password"), ("NX_OPT_ENABLE_GITHUB", "github_oauth"))
+        if env[option] == "true"
+    ]
+    return UNIT_TEXT.replace("LoadCredential=telemt_auth:", "".join(credentials) + "LoadCredential=telemt_auth:", 1)
 
 
 def binding(config):
@@ -573,6 +630,9 @@ def prepare_config(args, stage, old, was_active=False):
         config = {}
     else:
         raise InstallError(f"provide wizard options, {CONFIG_PATH}, or --config FILE")
+    if old_config is not None:
+        for key in LOGIN_SETTINGS.intersection(old_config):
+            config.setdefault(key, old_config[key])
     read_options(config, args.opt)
     config.setdefault("https", "off")
     config.setdefault("telemt_api_url", DEFAULT_TELEMT_API)
@@ -622,7 +682,7 @@ def prepare_config(args, stage, old, was_active=False):
         raise InstallError("https=panel requires the panel URL and claim code from the NX install wizard")
     cred_dir = stage / "credentials"
     cred_dir.mkdir(mode=0o700)
-    (cred_dir / "github_oauth").write_text(json.dumps(config.get("github_oauth")), encoding="utf-8")
+    env.update(configure_login(config, stage, cred_dir))
     token = config.get("telemt_auth")
     if not isinstance(token, str) or not token or any(ord(char) < 32 for char in token):
         raise InstallError("telemt_auth must be the complete Authorization header")
@@ -797,7 +857,7 @@ def install(args, base, repo):
         stage.chmod(0o755)
         switching = True
         switch_current(stage)
-        unit_text = UNIT_TEXT
+        unit_text = login_unit_text(env)
         if managed:
             unit_text = unit_text.replace(
                 "After=network.target", f"After=network.target {PROXY_UNIT}\nRequires={PROXY_UNIT}"

@@ -1,20 +1,26 @@
 # Telemt WEB для NX Panel
 
-**Telemt WEB** автоматически устанавливает Telegram WEB-прокси на чистый Linux-сервер или подключается к готовому Telemt. Откройте аддон кнопкой **Открыть** в NX, чтобы выдать WEB-ссылку с QR-кодом, посмотреть активные сеансы и расход трафика или отключить доступ. Вход разрешён одному GitHub-аккаунту по его числовому ID.
+**Telemt WEB** автоматически устанавливает Telegram WEB-прокси на чистый Linux-сервер или подключается к готовому Telemt. Откройте аддон кнопкой **Открыть** в NX, чтобы выдать WEB-ссылку с QR-кодом, посмотреть активные сеансы и расход трафика или отключить доступ. Войти можно по логину и паролю или через GitHub.
 
-**English summary.** Telemt WEB can provision a new proxy or connect to an existing Telemt server. Managed mode installs Telemt, configures the WEB endpoint, obtains and renews HTTPS certificates through ACME, and creates a first profile. Open the addon from NX to copy the link or its QR code and manage sessions and traffic.
+**English summary.** Telemt WEB can provision a new proxy or connect to an existing Telemt server. Managed mode installs Telemt, configures the WEB endpoint, obtains and renews HTTPS certificates through ACME, and creates a first profile. Sign in with a local administrator password or an authorized GitHub account to manage links, QR codes, sessions and traffic.
 
 ## Что потребуется
 
 - Linux amd64 или arm64 с systemd и Python 3.9+. Для самостоятельной загрузки с GitHub нужны curl и OpenSSL 3+ для проверки подписи релиза.
 - NX Panel 0.2.1 или новее.
-- Отдельный HTTPS-адрес админки. Он используется также в GitHub OAuth. Укажите этот адрес в **Homepage URL**, а в **Authorization callback URL** добавьте `/auth/github/callback`. Например, `https://telemt-admin.example.com:8090/auth/github/callback`. Для **Allowed GitHub user ID** используйте поле `id` из `GET https://api.github.com/users/LOGIN`.
+- Отдельный HTTPS-адрес админки.
 
-[Документация Telemt WEB](https://github.com/telemt/telemt/blob/3.5.17/docs/WEB/WEB_PROXY.en.md) · [Создание GitHub OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
+[Документация Telemt WEB](https://github.com/telemt/telemt/blob/3.5.17/docs/WEB/WEB_PROXY.en.md)
 
 ## Установка через NX
 
 После публикации и проверки релиза откройте **Сервисы → Дополнения → Каталог → Telemt WEB → Установить**. Выберите **Как службу** и целевой сервер. При необходимости выберите запуск по SSH.
+
+### Вход в админку
+
+При новой установке мастер предлагает вход по логину и паролю. Оставьте имя `admin` или задайте своё, затем введите пароль в мастере NX. Пароль должен содержать не менее 10 символов и не превышать 72 байта. В установленных настройках хранится bcrypt-хеш пароля.
+
+Вход через GitHub можно включить отдельно или вместе с паролем. Для GitHub OAuth App укажите адрес админки в **Homepage URL**, а для **Authorization callback URL** добавьте к нему `/auth/github/callback`. Укажите Client ID, Client Secret и числовой ID разрешённого аккаунта. Обычное обновление сохраняет выбранные способы входа, включая вход только через GitHub на существующих установках. [Настройка GitHub OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
 
 ### Установить новый Telemt
 
@@ -36,13 +42,13 @@
 | Домен Telegram WEB | `telegram-proxy.example.com` |
 | Адрес Telemt Control API | Для `existing` — `http://127.0.0.1:9091` или ваш локальный адрес |
 | Заголовок Authorization для Telemt | Для `existing` — полное значение заголовка из настройки Control API |
-| GitHub Client ID и Client Secret | Данные вашего OAuth-приложения |
-| ID разрешённого GitHub-аккаунта | Число из поля `id` |
+| Имя и пароль администратора | Для входа по логину и паролю |
+| GitHub Client ID, Client Secret и ID аккаунта | Для включённого входа через GitHub |
 | Часовой пояс истории трафика | Например, `UTC`. Выберите его до начала сбора истории |
 
-В режимах `acme-http` и `panel` укажите тот же HTTPS-адрес в поле **Адрес, по которому панель его достанет**. Хост аддона должен видеть адрес NX из мастера. Когда служба ответит, подтвердите регистрацию. Затем **Открыть** ведёт в админку, где действует вход через GitHub. Для режима `panel` аддон получает сертификат при первом запуске по коду установки и обновляет его через токен с правом `certificates:read`.
+В режимах `acme-http` и `panel` укажите тот же HTTPS-адрес в поле **Адрес, по которому панель его достанет**. Хост аддона должен видеть адрес NX из мастера. Когда служба ответит, подтвердите регистрацию. Кнопка **Открыть** ведёт в админку с выбранным способом входа. Для режима `panel` аддон получает сертификат при первом запуске по коду установки и обновляет его через токен с правом `certificates:read`.
 
-Если публичный порт занят, установщик сообщит об этом до замены службы. Укажите другой порт одновременно в мастере, публичном адресе и callback в GitHub. Порт Telegram WEB-прокси остаётся TCP 443.
+Если публичный порт занят, установщик сообщит об этом до замены службы. Укажите другой порт в мастере и публичном адресе. Если включён GitHub, обновите также callback URL. Порт Telegram WEB-прокси остаётся TCP 443.
 
 Если в режиме `existing` админку обслуживает обратный прокси, выберите `off`. Задайте локальный порт службы и направьте прокси на него. Поле «Публичный адрес админки» содержит HTTPS-адрес прокси. Тот же адрес можно использовать как адрес аддона для NX, если панель может к нему обратиться. Аддону нужны доступные через прокси пути `/.well-known/nx-addon.json`, `/health`, `/nx/setup` и `/nx/events`.
 
@@ -50,7 +56,7 @@
 
 ## Ручная установка из этого комплекта
 
-Используйте `off` с уже настроенным HTTPS-прокси. Скопируйте шаблон и заполните своими значениями. Поле `github_oauth.allowedUserId` задаётся числом. Секреты остаются на сервере в файлах, доступных root.
+Используйте `off` с уже настроенным HTTPS-прокси. Скопируйте шаблон и заполните своими значениями. В исходном файле для установки укажите свой `admin_password`. Установщик сохраняет его хеш и использует его при обновлении. Исходный файл с паролем нужен только для передачи начальных настроек.
 
 ```sh
 sha256sum -c SHA256SUMS
@@ -77,7 +83,7 @@ location / {
 
 Для применения изменённой ручной конфигурации передайте установщику `--config /etc/nx-addon-telemt-web/config.json`. Для отдельного бинарного архива передайте `--binary-file FILE --sha256 HASH` с доверенной контрольной суммой. Установка из комплекта повторно использует сохранённые настройки. После обновления мастер NX сохраняет историю и регистрацию. Установщик проверяет здоровье службы и возвращает предыдущий релиз при ошибке.
 
-Установщик, скачанный отдельно, получает последний релиз на GitHub. Перед запуском он сверяет подпись `SHA256SUMS` с публичным ключом Bitplain и проверяет SHA-256 архива. Чтобы указать конкретный релиз, добавьте `--version v0.3.0`.
+Установщик, скачанный отдельно, получает последний релиз на GitHub. Перед запуском он сверяет подпись `SHA256SUMS` с публичным ключом Bitplain и проверяет SHA-256 архива. Чтобы указать конкретный релиз, добавьте `--version v0.5.0`.
 
 История и файлы регистрации находятся в `/var/lib/nx-addon-telemt-web`. Команда `sudo sh ./install.sh --uninstall` останавливает и снимает службу, сохраняя настройки и историю. Диагностика доступна через `sudo journalctl -u nx-addon-telemt-web.service`.
 

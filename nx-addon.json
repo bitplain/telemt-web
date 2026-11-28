@@ -164,13 +164,62 @@
         }
       },
       {
+        "default": true,
+        "key": "enable_password",
+        "label": {
+          "en": "Sign in with username and password",
+          "ru": "Вход по логину и паролю"
+        },
+        "type": "bool"
+      },
+      {
+        "default": "admin",
+        "help": {
+          "en": "Use 1–64 characters: ASCII letters, digits, dots, hyphens and underscores. Start with a letter or digit.",
+          "ru": "От 1 до 64 символов. Латинские буквы, цифры, точки, дефисы и подчёркивания. Начните с буквы или цифры."
+        },
+        "key": "admin_username",
+        "label": {
+          "en": "Admin username",
+          "ru": "Имя администратора"
+        },
+        "type": "string",
+        "when": {
+          "enable_password": "true"
+        }
+      },
+      {
+        "key": "admin_password",
+        "label": {
+          "en": "Admin password",
+          "ru": "Пароль администратора"
+        },
+        "required": true,
+        "type": "password",
+        "when": {
+          "enable_password": "true"
+        }
+      },
+      {
+        "default": false,
+        "key": "enable_github",
+        "label": {
+          "en": "Sign in with GitHub",
+          "ru": "Вход через GitHub"
+        },
+        "type": "bool"
+      },
+      {
         "key": "github_client_id",
         "label": {
           "en": "GitHub Client ID",
           "ru": "GitHub Client ID"
         },
         "required": true,
-        "type": "string"
+        "type": "string",
+        "when": {
+          "enable_github": "true"
+        }
       },
       {
         "key": "github_client_secret",
@@ -179,7 +228,10 @@
           "ru": "GitHub Client Secret"
         },
         "required": true,
-        "type": "secret"
+        "type": "secret",
+        "when": {
+          "enable_github": "true"
+        }
       },
       {
         "help": {
@@ -192,7 +244,10 @@
           "ru": "ID разрешённого GitHub-аккаунта"
         },
         "required": true,
-        "type": "string"
+        "type": "string",
+        "when": {
+          "enable_github": "true"
+        }
       },
       {
         "default": "UTC",
@@ -218,9 +273,9 @@
     }
   ],
   "setup": "/nx/setup",
-  "signature": "PCcOBRoqJNbm0khjqkzIenNk1FTZ390/Ezxk7su6T5KI9WZ08xvcH69y86Sjmlix43Sv+dGCAT1PWN3gHOGcCA==",
+  "signature": "EiI4nj50HNpfxUG7qNfEB43A2ln5Er3bY94xS9Xi3LfWuk4WlKJbr++4TRz7R3vk8QNQUDNNuaGSLOMxeKlyAA==",
   "slug": "telemt-web",
   "ui": "/",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "webhook": "/nx/events"
 }

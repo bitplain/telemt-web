@@ -25,6 +25,7 @@ type runtimeConfig struct {
 	publicHost  string
 	timeZone    *time.Location
 	github      *githubOAuth
+	password    *passwordAuth
 	telemt      *telemtClient
 	webUpstream *url.URL
 	acme        acmeOptions
@@ -202,9 +203,23 @@ func loadRuntimeConfig() (runtimeConfig, error) {
 	if err != nil || timeZone == time.Local {
 		return config, errors.New("NX_OPT_TIME_ZONE must be an IANA time zone such as UTC or Europe/Paris")
 	}
-	github, err := loadGitHubOAuth(origin.String() + githubCallbackPath)
+	passwordEnabled, githubEnabled, err := loginMethods()
 	if err != nil {
 		return config, err
+	}
+	var password *passwordAuth
+	if passwordEnabled {
+		password, err = loadPasswordAuth()
+		if err != nil {
+			return config, err
+		}
+	}
+	var github *githubOAuth
+	if githubEnabled {
+		github, err = loadGitHubOAuth(origin.String() + githubCallbackPath)
+		if err != nil {
+			return config, err
+		}
 	}
 	key, err := credential("telemt_auth")
 	if err != nil {
@@ -228,6 +243,6 @@ func loadRuntimeConfig() (runtimeConfig, error) {
 	return runtimeConfig{
 		bind: net.JoinHostPort(address.String(), strconv.Itoa(port)), timeZone: timeZone,
 		httpsMode: httpsMode, publicHost: origin.Hostname(),
-		github: github, telemt: telemt, webUpstream: webUpstream, acme: acmeConfig,
+		github: github, password: password, telemt: telemt, webUpstream: webUpstream, acme: acmeConfig,
 	}, nil
 }

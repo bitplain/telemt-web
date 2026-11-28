@@ -44,16 +44,18 @@ type session struct {
 }
 
 type view struct {
-	WebHost    string
-	TimeZone   string
-	CSRF       string
-	Rows       []telemtProfile
-	Error      string
-	IssuedLink template.URL
-	IssuedName string
-	QRCode     template.URL
-	Today      string
-	ThisMonth  string
+	WebHost       string
+	TimeZone      string
+	CSRF          string
+	Rows          []telemtProfile
+	Error         string
+	IssuedLink    template.URL
+	IssuedName    string
+	QRCode        template.URL
+	Today         string
+	ThisMonth     string
+	GitHubLogin   bool
+	PasswordLogin bool
 }
 
 type application struct {
@@ -63,6 +65,7 @@ type application struct {
 	sessions map[string]session
 	traffic  *trafficHistory
 	github   *githubOAuth
+	password *passwordAuth
 	timeZone *time.Location
 }
 
@@ -73,6 +76,9 @@ func main() {
 }
 
 func run(args []string, out io.Writer) error {
+	if len(args) == 1 && args[0] == "hash-password" {
+		return hashAdminPassword(os.Stdin, out)
+	}
 	if len(args) == 1 && args[0] == "version" {
 		raw, err := assets.ReadFile("nx-addon.json")
 		if err != nil {
@@ -90,7 +96,7 @@ func run(args []string, out io.Writer) error {
 	}
 	checkConfig := len(args) == 1 && args[0] == "check-config"
 	if len(args) != 0 && !checkConfig {
-		return errors.New("usage: telemt-web [check-config|check-certificate FILE|version]")
+		return errors.New("usage: telemt-web [check-config|check-certificate FILE|hash-password|version]")
 	}
 	config, err := loadRuntimeConfig()
 	if err != nil {
@@ -124,6 +130,7 @@ func serve(config runtimeConfig) error {
 		telemt:   config.telemt,
 		pages:    pages,
 		github:   config.github,
+		password: config.password,
 		sessions: make(map[string]session),
 		timeZone: config.timeZone,
 	}
@@ -168,9 +175,7 @@ func serve(config runtimeConfig) error {
 	extension.Mount(mux)
 	mux.HandleFunc("GET /{$}", app.home)
 	mux.HandleFunc("GET /profile-stats", app.profileStats)
-	mux.HandleFunc("GET /login", func(w http.ResponseWriter, _ *http.Request) { app.loginPage(w, 200, "") })
-	mux.HandleFunc("GET /auth/github", app.githubStart)
-	mux.HandleFunc("GET /auth/github/callback", app.githubCallback)
+	app.mountLogin(mux)
 	mux.HandleFunc("POST /logout", app.logout)
 	mux.HandleFunc("POST /issue", app.issue)
 	mux.HandleFunc("POST /existing-link", app.existingLink)
@@ -263,7 +268,12 @@ func (a *application) render(w http.ResponseWriter, status int, page string, dat
 }
 
 func (a *application) loginPage(w http.ResponseWriter, status int, message string) {
-	a.render(w, status, "login.html", view{Error: message})
+	data := view{Error: message, GitHubLogin: a.github != nil, PasswordLogin: a.password != nil}
+	if data.PasswordLogin {
+		data.CSRF = auth.RandomToken()
+		setLoginCSRFCookie(w, data.CSRF, int(loginCSRFTTL.Seconds()))
+	}
+	a.render(w, status, "login.html", data)
 }
 
 func (a *application) signIn(w http.ResponseWriter, r *http.Request) {
@@ -351,6 +361,10 @@ func (a *application) adminPage(w http.ResponseWriter, r *http.Request, value se
 func (a *application) home(w http.ResponseWriter, r *http.Request) {
 	if value, ok := a.sessionFor(r); ok {
 		a.adminPage(w, r, value, http.StatusOK, view{})
+		return
+	}
+	if a.password != nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/auth/github", http.StatusSeeOther)

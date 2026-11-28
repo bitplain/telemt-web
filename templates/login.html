@@ -16,7 +16,21 @@
     <section class="login-form" aria-labelledby="login-title">
       <h1 id="login-title">Вход</h1>
       {{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}
-      <a class="primary github-login" href="/auth/github">Войти через GitHub</a>
+      {{if .PasswordLogin}}
+      <form class="password-login" method="post" action="/login">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <div>
+          <label for="login-username">Логин</label>
+          <input id="login-username" name="username" autocomplete="username" maxlength="64" required>
+        </div>
+        <div>
+          <label for="login-password">Пароль</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button type="submit" class="primary">Войти</button>
+      </form>
+      {{end}}
+      {{if .GitHubLogin}}<a class="primary github-login" href="/auth/github">Войти через GitHub</a>{{end}}
     </section>
   </main>
 </body>
