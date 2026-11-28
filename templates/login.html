@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Вход · Telemt WEB</title>
+  {{template "styles" .}}
+</head>
+<body class="login-page">
+  <main class="login panel">
+    <header class="login-heading brand">
+      <p class="mark">Telemt <span>WEB</span></p>
+      {{if .WebHost}}<p class="host">{{.WebHost}}</p>{{end}}
+    </header>
+    <section class="login-form" aria-labelledby="login-title">
+      <h1 id="login-title">Вход</h1>
+      {{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}
+      <a class="primary github-login" href="/auth/github">Войти через GitHub</a>
+    </section>
+  </main>
+</body>
+</html>

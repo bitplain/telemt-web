@@ -1,0 +1,160 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	_ "time/tzdata"
+
+	"github.com/nx-panel/addon-kit/web"
+)
+
+type runtimeConfig struct {
+	bind       string
+	httpsMode  string
+	publicHost string
+	timeZone   *time.Location
+	github     *githubOAuth
+	telemt     *telemtClient
+}
+
+func optionOr(name, defaultValue string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return defaultValue
+}
+
+func portNumber(value string) (int, error) {
+	if value == "" || strings.Trim(value, "0123456789") != "" {
+		return 0, errors.New("expected a TCP port between 1 and 65535")
+	}
+	port, err := strconv.ParseUint(value, 10, 16)
+	if err != nil || port == 0 {
+		return 0, errors.New("expected a TCP port between 1 and 65535")
+	}
+	return int(port), nil
+}
+
+func adminOrigin(raw string) (*url.URL, error) {
+	invalid := errors.New("NX_OPT_PUBLIC_URL must be an HTTPS origin without a path, query string or fragment")
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.RawQuery != "" ||
+		parsed.ForceQuery || strings.Contains(raw, "#") || (parsed.Path != "" && parsed.Path != "/") ||
+		parsed.RawPath != "" || strings.HasSuffix(parsed.Host, ":") {
+		return nil, invalid
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if !validWebHostname(host) {
+		return nil, invalid
+	}
+	if value := parsed.Port(); value != "" {
+		port, err := portNumber(value)
+		if err != nil {
+			return nil, invalid
+		}
+		host = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	return &url.URL{Scheme: "https", Host: host}, nil
+}
+
+func credential(name string) (string, error) {
+	dir := os.Getenv("CREDENTIALS_DIRECTORY")
+	if dir == "" {
+		return "", errors.New("systemd credentials directory is missing")
+	}
+	file, err := os.Open(filepath.Join(dir, name))
+	if err != nil {
+		return "", fmt.Errorf("required credential %s is missing", name)
+	}
+	defer file.Close()
+	const limit = 4096
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || len(raw) > limit || len(bytes.TrimSpace(raw)) == 0 {
+		return "", fmt.Errorf("required credential %s is empty or invalid", name)
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func loadGitHubOAuth(redirectURI string) (*githubOAuth, error) {
+	raw, err := credential("github_oauth")
+	if err != nil {
+		return nil, err
+	}
+	var credentials struct {
+		ClientID      string `json:"clientId"`
+		ClientSecret  string `json:"clientSecret"`
+		AllowedUserID int64  `json:"allowedUserId"`
+	}
+	if json.Unmarshal([]byte(raw), &credentials) != nil ||
+		strings.TrimSpace(credentials.ClientID) == "" || strings.TrimSpace(credentials.ClientSecret) == "" || credentials.AllowedUserID <= 0 {
+		return nil, errors.New("GitHub OAuth credential is invalid")
+	}
+	return newGitHubOAuth(credentials.ClientID, credentials.ClientSecret, credentials.AllowedUserID, redirectURI), nil
+}
+
+func loadRuntimeConfig() (runtimeConfig, error) {
+	var config runtimeConfig
+	origin, err := adminOrigin(os.Getenv("NX_OPT_PUBLIC_URL"))
+	if err != nil {
+		return config, err
+	}
+	port, err := portNumber(optionOr("NX_OPT_PORT", "8090"))
+	if err != nil {
+		return config, fmt.Errorf("NX_OPT_PORT: %w", err)
+	}
+	httpsMode := optionOr("NX_OPT_HTTPS", web.HTTPSOff)
+	defaultAddress := "127.0.0.1"
+	switch httpsMode {
+	case web.HTTPSOff:
+	case web.HTTPSPanel:
+		publicPort := origin.Port()
+		if publicPort == "" {
+			publicPort = "443"
+		}
+		if publicPort != strconv.Itoa(port) {
+			return config, errors.New("NX_OPT_PUBLIC_URL port must match NX_OPT_PORT in panel HTTPS mode")
+		}
+		defaultAddress = "0.0.0.0"
+	default:
+		return config, errors.New("NX_OPT_HTTPS must be panel or off")
+	}
+	address, err := netip.ParseAddr(optionOr("NX_OPT_LISTEN", defaultAddress))
+	if err != nil || address.Zone() != "" {
+		return config, errors.New("NX_OPT_LISTEN must be an IP address without a port")
+	}
+	if httpsMode == web.HTTPSOff && !address.IsLoopback() {
+		return config, errors.New("NX_OPT_LISTEN must be a loopback address when NX_OPT_HTTPS is off")
+	}
+	timeZone, err := time.LoadLocation(optionOr("NX_OPT_TIME_ZONE", "UTC"))
+	if err != nil || timeZone == time.Local {
+		return config, errors.New("NX_OPT_TIME_ZONE must be an IANA time zone such as UTC or Europe/Paris")
+	}
+	github, err := loadGitHubOAuth(origin.String() + githubCallbackPath)
+	if err != nil {
+		return config, err
+	}
+	key, err := credential("telemt_auth")
+	if err != nil {
+		return config, err
+	}
+	telemt := newTelemt(os.Getenv("NX_OPT_TELEMT_API_URL"), key, os.Getenv("NX_OPT_WEB_HOST"))
+	if telemt.configErr != nil {
+		return config, telemt.configErr
+	}
+	return runtimeConfig{
+		bind: net.JoinHostPort(address.String(), strconv.Itoa(port)), timeZone: timeZone,
+		httpsMode: httpsMode, publicHost: origin.Hostname(),
+		github: github, telemt: telemt,
+	}, nil
+}

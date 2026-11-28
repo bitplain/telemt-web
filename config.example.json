@@ -1,0 +1,14 @@
+{
+  "public_url": "https://telemt-admin.example.com",
+  "https": "off",
+  "web_host": "telegram-proxy.example.com",
+  "telemt_api_url": "http://127.0.0.1:9091",
+  "listen": "127.0.0.1",
+  "time_zone": "UTC",
+  "github_oauth": {
+    "clientId": "REPLACE_WITH_YOUR_CLIENT_ID",
+    "clientSecret": "REPLACE_WITH_YOUR_CLIENT_SECRET",
+    "allowedUserId": 0
+  },
+  "telemt_auth": "Bearer REPLACE_WITH_YOUR_CONTROL_API_TOKEN"
+}

@@ -1,0 +1,160 @@
+{
+  "api": 1,
+  "description": {
+    "en": "Manage Telegram WEB proxy links, QR codes, active sessions, and traffic history on your Telemt server.",
+    "ru": "Управление WEB-ссылками Telegram, QR-кодами, активными сеансами и историей трафика на вашем сервере Telemt."
+  },
+  "docs": "https://github.com/bitplain/telemt-web#readme",
+  "events": [
+    "panel.addon_removed"
+  ],
+  "health": "/health",
+  "install": {
+    "binary": {
+      "linux-amd64": "telemt-web-linux-amd64.tar.gz",
+      "linux-arm64": "telemt-web-linux-arm64.tar.gz"
+    },
+    "options": [
+      {
+        "default": 8090,
+        "help": {
+          "en": "Use a free TCP port from 1024 to 65535. In panel mode the public address also uses this port.",
+          "ru": "Выберите свободный TCP-порт от 1024 до 65535. В режиме panel у публичного адреса тот же порт."
+        },
+        "key": "port",
+        "label": {
+          "en": "Addon port",
+          "ru": "Порт аддона"
+        },
+        "type": "port"
+      },
+      {
+        "choices": [
+          "panel",
+          "off"
+        ],
+        "default": "panel",
+        "help": {
+          "en": "panel: a certificate from NX. off: HTTP on loopback behind your existing HTTPS reverse proxy.",
+          "ru": "panel: сертификат из NX. off: локальный HTTP за вашим существующим HTTPS-прокси."
+        },
+        "key": "https",
+        "label": {
+          "en": "HTTPS certificate",
+          "ru": "Сертификат HTTPS"
+        },
+        "type": "choice"
+      },
+      {
+        "help": {
+          "en": "An HTTPS origin, e.g. https://admin.example.com:8090. The GitHub callback adds /auth/github/callback.",
+          "ru": "HTTPS-адрес без пути, например https://admin.example.com:8090. Для callback в GitHub добавьте /auth/github/callback."
+        },
+        "key": "public_url",
+        "label": {
+          "en": "Public admin URL",
+          "ru": "Публичный адрес админки"
+        },
+        "required": true,
+        "type": "url"
+      },
+      {
+        "help": {
+          "en": "The existing Telemt WEB vhost, without scheme, port or path.",
+          "ru": "Имя существующего WEB-vhost в Telemt, без схемы, порта и пути."
+        },
+        "key": "web_host",
+        "label": {
+          "en": "Telegram WEB hostname",
+          "ru": "Домен Telegram WEB"
+        },
+        "required": true,
+        "type": "string"
+      },
+      {
+        "default": "http://127.0.0.1:9091",
+        "help": {
+          "en": "An HTTP loopback origin on the same host with an explicit port.",
+          "ru": "HTTP-адрес Control API на этом же хосте, с loopback-адресом и явным портом."
+        },
+        "key": "telemt_api_url",
+        "label": {
+          "en": "Telemt Control API",
+          "ru": "Адрес Telemt Control API"
+        },
+        "type": "url"
+      },
+      {
+        "help": {
+          "en": "Enter the complete value of the Authorization header configured in Telemt.",
+          "ru": "Введите полное значение заголовка Authorization из конфигурации Telemt."
+        },
+        "key": "telemt_auth",
+        "label": {
+          "en": "Telemt Authorization header",
+          "ru": "Заголовок Authorization для Telemt"
+        },
+        "required": true,
+        "type": "secret"
+      },
+      {
+        "key": "github_client_id",
+        "label": {
+          "en": "GitHub Client ID",
+          "ru": "GitHub Client ID"
+        },
+        "required": true,
+        "type": "string"
+      },
+      {
+        "key": "github_client_secret",
+        "label": {
+          "en": "GitHub Client Secret",
+          "ru": "GitHub Client Secret"
+        },
+        "required": true,
+        "type": "secret"
+      },
+      {
+        "help": {
+          "en": "The numeric id of the GitHub account allowed to sign in.",
+          "ru": "Числовой ID GitHub-аккаунта, которому разрешён вход."
+        },
+        "key": "github_user_id",
+        "label": {
+          "en": "Allowed GitHub user ID",
+          "ru": "ID разрешённого GitHub-аккаунта"
+        },
+        "required": true,
+        "type": "string"
+      },
+      {
+        "default": "UTC",
+        "key": "time_zone",
+        "label": {
+          "en": "Traffic history time zone",
+          "ru": "Часовой пояс истории трафика"
+        },
+        "type": "string"
+      }
+    ]
+  },
+  "license": "MIT",
+  "name": "Telemt WEB",
+  "publisher": "Bitplain",
+  "requires": {
+    "panel": "\u003e=0.2.1"
+  },
+  "scopes": [
+    {
+      "purpose": "Receive an addon token for fetching the TLS certificate selected by the administrator.",
+      "scope": "certificates:read"
+    }
+  ],
+  "setup": "/nx/setup",
+  "signature": "6lKq1PxzmWgFn6O/c8kU4umG6/GWBwC6xonJwEbpEejq9nYEYDjPnokme25HtV/U3lfDuE+jsWCdPHZdq4tSAg==",
+  "slug": "telemt-web",
+  "ui": "/",
+  "version": "0.3.0",
+  "webhook": "/nx/events"
+}
