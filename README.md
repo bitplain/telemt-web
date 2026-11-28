@@ -1,6 +1,8 @@
 # Telemt WEB для NX Panel
 
-Аддон управляет WEB-ссылками Telegram на вашем сервере Telemt. В админке можно выдавать и отключать ссылки, копировать QR-коды, смотреть активные сеансы и историю трафика. Вход разрешён одному GitHub-аккаунту по его числовому ID.
+**Telemt WEB** добавляет в NX Panel интерфейс для управления Telegram WEB-прокси на уже работающем сервере Telemt. Откройте аддон кнопкой **Открыть** в NX, чтобы выдать WEB-ссылку с QR-кодом, проверить активные сеансы и расход трафика или отключить доступ. Аддон подключается к локальному Control API Telemt. Вход разрешён одному GitHub-аккаунту по его числовому ID.
+
+**English summary.** Telemt WEB gives NX Panel administrators a web interface for an existing Telemt server. Open it from the NX addons list to issue or revoke Telegram WEB proxy links, generate QR codes, and check active sessions and traffic history.
 
 ## Что потребуется
 
