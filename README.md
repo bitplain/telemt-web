@@ -8,9 +8,11 @@ English · [Русский](README.ru.md)
 
 ## Requirements
 
-- Linux amd64 or arm64 with systemd and Python 3.9+. To download directly from GitHub, you also need curl and OpenSSL 3+ to verify the release signature.
+- Linux amd64 or arm64 with systemd.
 - NX Panel 0.2.1 or later.
 - A separate HTTPS address for the admin interface.
+
+On systems with APT or DNF, the installer uses the configured system repositories to install missing dependencies. It needs Python 3.9+ to run, curl for downloads, and OpenSSL 3+ when verifying a release signature on the host. Installed tools that meet the requirements are reused. For a manual installation, obtain the installer file before running it. NX can transfer the file to the server over SSH. [Installation methods in NX](https://docs.nx-panel.org/addons/directory#over-ssh)
 
 [Telemt WEB documentation](https://github.com/telemt/telemt/blob/3.5.17/docs/WEB/WEB_PROXY.en.md)
 
@@ -85,7 +87,7 @@ Register a custom addon under **Services → Addons** and enter its HTTPS addres
 
 To apply changes to a manual configuration, pass `--config /etc/nx-addon-telemt-web/config.json` to the installer. For a separate binary archive, pass `--binary-file FILE --sha256 HASH` with a trusted checksum. An installation from the bundle reuses saved settings. Updates through the NX wizard preserve history and registration. The installer checks service health and restores the previous release if the check fails.
 
-The installer, when downloaded separately, fetches the latest release from GitHub. Before starting the service, it verifies the signature on `SHA256SUMS` against Bitplain’s public key and checks the archive’s SHA-256 checksum. To select a specific release, add `--version v0.5.0`.
+The installer, when downloaded separately, fetches the latest release from GitHub. Before starting the service, it verifies the signature on `SHA256SUMS` against Bitplain’s public key and checks the archive’s SHA-256 checksum. To select a specific release, add `--version v0.5.1`.
 
 History and registration files are in `/var/lib/nx-addon-telemt-web`. The command `sudo sh ./install.sh --uninstall` stops and removes the service while preserving settings and history. Use `sudo journalctl -u nx-addon-telemt-web.service` for diagnostics.
 

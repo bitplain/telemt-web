@@ -273,9 +273,9 @@
     }
   ],
   "setup": "/nx/setup",
-  "signature": "EiI4nj50HNpfxUG7qNfEB43A2ln5Er3bY94xS9Xi3LfWuk4WlKJbr++4TRz7R3vk8QNQUDNNuaGSLOMxeKlyAA==",
+  "signature": "ez8lZSUORtj92iNIohb3tlMWGvLTrQjQcBGlaLPpBxji9TWEAkMsmrOkUhYOX8werqu4euinbTSEDWgRvdnwCQ==",
   "slug": "telemt-web",
   "ui": "/",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "webhook": "/nx/events"
 }

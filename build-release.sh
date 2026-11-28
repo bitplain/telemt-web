@@ -30,13 +30,13 @@ for arch in amd64 arm64; do
         -czf "$stage/release/telemt-web-linux-$arch.tar.gz" telemt-web
 done
 
-cp install.sh nx-addon.json README.md config.example.json THIRD_PARTY_NOTICES.txt "$stage/release/"
+cp install.sh nx-addon.json README.md README.ru.md config.example.json THIRD_PARTY_NOTICES.txt "$stage/release/"
 if [ -f LICENSE ]; then
     cp LICENSE "$stage/release/"
 fi
 (
     cd "$stage/release"
-    set -- README.md THIRD_PARTY_NOTICES.txt config.example.json install.sh nx-addon.json telemt-web-linux-*.tar.gz
+    set -- README.md README.ru.md THIRD_PARTY_NOTICES.txt config.example.json install.sh nx-addon.json telemt-web-linux-*.tar.gz
     if [ -f LICENSE ]; then
         set -- LICENSE "$@"
     fi

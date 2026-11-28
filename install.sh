@@ -9,12 +9,7 @@ if [ "$(id -u)" != 0 ]; then
     printf '%s\n' 'install: run as root' >&2
     exit 1
 fi
-command -v python3 >/dev/null 2>&1 || {
-    printf '%s\n' 'install: Python 3 is required' >&2
-    exit 1
-}
-
-# NX can supply secrets as options. Keep them off the long-running Python argv.
+# NX can supply secrets as options. Keep them off the bootstrap and Python argv.
 umask 077
 options_file=$(mktemp)
 trap 'rm -f "$options_file"' 0
@@ -26,7 +21,49 @@ exec 3<"$options_file"
 rm -f "$options_file"
 trap - 0 HUP INT TERM
 
-exec python3 - "$package_dir" "$repository" <<'PY'
+exec sh -c '
+    set -eu
+
+    find_python() {
+        for python in python3 /usr/bin/python3 python3.14 python3.13 python3.12 python3.11 python3.10 python3.9; do
+            if command -v "$python" >/dev/null 2>&1 &&
+                "$python" -c "import ssl, sys; raise SystemExit(sys.version_info < (3, 9))" 3<&- </dev/null >/dev/null 2>&1; then
+                command -v "$python"
+                return
+            fi
+        done
+        return 1
+    }
+
+    install_python() (
+        umask 022
+        if command -v apt-get >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update && apt-get install -y --no-install-recommends python3
+        elif command -v dnf >/dev/null 2>&1; then
+            dnf -y install python3
+        else
+            printf "%s\n" "install: Python 3.9 or newer is required; automatic installation needs apt-get or dnf" >&2
+            return 1
+        fi
+    )
+
+    if ! python=$(find_python); then
+        if [ "$(uname -s)" != Linux ] || [ ! -d /run/systemd/system ]; then
+            printf "%s\n" "install: Linux with a running systemd is required to install Python 3.9 or newer" >&2
+            exit 1
+        fi
+        if ! install_python 3<&- </dev/null; then
+            printf "%s\n" "install: could not install Python 3 from system repositories" >&2
+            exit 1
+        fi
+        if ! python=$(find_python); then
+            printf "%s\n" "install: system repositories did not provide Python 3.9 or newer with SSL support" >&2
+            exit 1
+        fi
+    fi
+    exec "$python" - "$1" "$2"
+' telemt-web-bootstrap "$package_dir" "$repository" <<'PY'
 import argparse
 import base64
 import binascii
@@ -180,6 +217,69 @@ def checked_run(*args, **kwargs):
         raise InstallError(f"{Path(args[0]).name} {args[1]} failed")
 
 
+def package_manager():
+    if os.uname().sysname != "Linux" or not Path("/run/systemd/system").is_dir():
+        raise InstallError("Linux with a running systemd is required to install dependencies")
+    return next((manager for manager in ("apt-get", "dnf") if shutil.which(manager)), None)
+
+
+apt_metadata_ready = False
+
+
+def install_dependency(package, *additional):
+    global apt_metadata_ready
+    manager = package_manager()
+    if manager is None:
+        raise InstallError(f"{package} is required; automatic installation needs apt-get or dnf")
+    try:
+        if manager == "apt-get":
+            env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+            if not apt_metadata_ready:
+                checked_run(manager, "update", stdin=subprocess.DEVNULL, env=env, umask=0o022)
+                apt_metadata_ready = True
+            checked_run(manager, "install", "-y", "--no-install-recommends", *additional, package,
+                        stdin=subprocess.DEVNULL, env=env, umask=0o022)
+        else:
+            checked_run(manager, "-y", "install", *additional, package, stdin=subprocess.DEVNULL, umask=0o022)
+    except (InstallError, OSError) as error:
+        raise InstallError(f"could not install {package} from system repositories: {error}") from None
+
+
+def ensure_curl():
+    if not shutil.which("curl"):
+        install_dependency("curl", "ca-certificates")
+    path = shutil.which("curl")
+    if path is None:
+        raise InstallError("system repositories did not provide curl")
+    return path
+
+
+def find_openssl():
+    for command in ("openssl", "/usr/bin/openssl", "openssl3"):
+        path = shutil.which(command)
+        if path is None:
+            continue
+        try:
+            version = subprocess.run([path, "version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        match = re.match(r"OpenSSL ([0-9]+)\.", version.stdout)
+        if version.returncode == 0 and match is not None and int(match[1]) >= 3:
+            return path
+    return None
+
+
+def ensure_openssl():
+    path = find_openssl()
+    if path is None:
+        install_dependency("openssl")
+        path = find_openssl()
+    if path is None:
+        raise InstallError("system repositories did not provide OpenSSL 3 or newer to verify the release signature")
+    return path
+
+
 def private_json(path):
     with path.open("rb") as handle:
         st = os.fstat(handle.fileno())
@@ -214,13 +314,12 @@ def read_checksums(path, name):
 
 
 def download(url, target, limit):
-    checked_run("curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
+    checked_run(ensure_curl(), "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
                 "--max-time", "180", "--max-filesize", str(limit), "--output", str(target), url)
 
 
 def verified_remote_checksum(release, name, stage):
-    if shutil.which("openssl") is None:
-        raise InstallError("OpenSSL 3 or newer is required to verify a GitHub release")
+    openssl = ensure_openssl()
     sums = stage / "SHA256SUMS"
     encoded_signature = stage / "SHA256SUMS.sig"
     download(f"{release}/SHA256SUMS", sums, 65536)
@@ -239,7 +338,7 @@ def verified_remote_checksum(release, name, stage):
     sig = stage / "release-signature"
     sig.write_bytes(signature)
     verified = subprocess.run(
-        ["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+        [openssl, "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
          "-inkey", str(key), "-in", str(payload), "-sigfile", str(sig)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
