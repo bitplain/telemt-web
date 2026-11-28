@@ -909,11 +909,7 @@ def write_unit(content, target=UNIT_PATH):
     path.replace(target)
 
 
-def uninstall():
-    own_managed = CURRENT.is_symlink() and private_json(CURRENT / "config.json").get("telemt_mode") == "new"
-    targets = [(UNIT, UNIT_PATH)]
-    if own_managed:
-        targets.append((PROXY_UNIT, PROXY_UNIT_PATH))
+def remove_units(targets):
     removed = False
     for unit, path in targets:
         if path.is_file():
@@ -922,6 +918,145 @@ def uninstall():
             removed = True
     if removed:
         checked_run("systemctl", "daemon-reload")
+
+
+def root_owned_entry(path, valid_type):
+    info = path.lstat()
+    if not valid_type(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise InstallError("cannot purge an untrusted addon path")
+
+
+def installed_release_mode(release):
+    root_owned_entry(release, stat.S_ISDIR)
+    config = release / "config.json"
+    root_owned_entry(config, stat.S_ISREG)
+    root_owned_entry(release / BINARY, stat.S_ISREG)
+    mode = private_json(config).get("telemt_mode", "existing")
+    if mode not in ("existing", "new"):
+        raise InstallError("cannot verify the installed Telemt mode")
+    if mode == "new":
+        root_owned_entry(release / PROXY_BINARY, stat.S_ISREG)
+        root_owned_entry(release / PROXY_SEED, stat.S_ISREG)
+    return mode
+
+
+def purge_state_paths(path, trees, links):
+    parent = path.parent
+    if parent.resolve() != parent:
+        raise InstallError("cannot purge addon state through an unexpected parent symlink")
+    private = parent / "private"
+    alternate = private / path.name
+    if os.path.lexists(private):
+        root_owned_entry(private, stat.S_ISDIR)
+    if path.is_symlink():
+        target = path.readlink()
+        if path.lstat().st_uid != os.geteuid() or target not in (alternate, Path("private") / path.name):
+            raise InstallError("cannot purge addon state through an unexpected symlink")
+        links.append(path)
+    elif os.path.lexists(path):
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            raise InstallError("addon state is not a directory")
+        if os.path.lexists(alternate):
+            raise InstallError("addon state exists at both direct and private paths")
+        trees.append(path)
+    if os.path.lexists(alternate):
+        if not stat.S_ISDIR(alternate.lstat().st_mode):
+            raise InstallError("private addon state is not a directory")
+        trees.append(alternate)
+
+
+def purge_mounts():
+    # mountinfo also identifies bind mounts on the same filesystem.
+    mounts = set()
+    for row in Path("/proc/self/mountinfo").read_bytes().splitlines():
+        escaped = row.split(b" ", 5)[4]
+        decoded = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), escaped)
+        mounts.add(Path(os.fsdecode(decoded)))
+    return mounts
+
+
+def require_stopped(unit):
+    result = subprocess.run(["systemctl", "show", "--property=ActiveState", "--value", unit],
+                            stdout=subprocess.PIPE, text=True)
+    if result.returncode != 0 or result.stdout.strip() not in ("inactive", "failed"):
+        raise InstallError(f"cannot confirm that {unit} is stopped")
+
+
+def purge_addon():
+    releases = [path for path in INSTALL_DIR.iterdir() if re.fullmatch(r"release-[a-z0-9_]+", path.name)]
+    if not os.path.lexists(CURRENT):
+        evidence = (UNIT_PATH, PROXY_UNIT_PATH, STATE_PATH, PROXY_STATE, INSTALL_DIR / PROXY_DECOY,
+                    STATE_PATH.parent / "private" / STATE_PATH.name, PROXY_STATE.parent / "private" / PROXY_STATE.name)
+        if any(os.path.lexists(path) for path in evidence):
+            raise InstallError("cannot purge without a verified installation")
+        print("No verified Telemt WEB installation to purge.")
+        return
+    if not CURRENT.is_symlink() or CURRENT.lstat().st_uid != os.geteuid():
+        raise InstallError("cannot verify the current addon release")
+    target = CURRENT.readlink()
+    if not re.fullmatch(r"release-[a-z0-9_]+", str(target)):
+        raise InstallError("current addon release points outside the installation directory")
+    current = INSTALL_DIR / target
+    try:
+        mode = installed_release_mode(current)
+    except OSError:
+        raise InstallError("cannot verify the current addon release files") from None
+
+    targets = [(UNIT, UNIT_PATH, str(CURRENT / BINARY), STATE_PATH)]
+    if mode == "new":
+        targets.append((PROXY_UNIT, PROXY_UNIT_PATH, f"{CURRENT}/{PROXY_BINARY} {PROXY_CONFIG}", PROXY_STATE))
+    trees, links = [], []
+    for unit, path, command, state in targets:
+        if os.path.lexists(path):
+            root_owned_entry(path, stat.S_ISREG)
+            lines = path.read_text().splitlines()
+            if f"ExecStart={command}" not in lines or f"StateDirectory={state.name}" not in lines:
+                raise InstallError(f"cannot verify ownership of {unit}")
+        else:
+            require_stopped(unit)
+        purge_state_paths(state, trees, links)
+    if mode == "new":
+        site = INSTALL_DIR / PROXY_DECOY
+        if os.path.lexists(site):
+            root_owned_entry(site, stat.S_ISDIR)
+            trees.append(site)
+    for release in releases:
+        if release != current:
+            try:
+                if installed_release_mode(release) == mode:
+                    trees.append(release)
+            except (InstallError, OSError):
+                # Leave unexplained files in place.
+                pass
+    trees.append(current)
+    mounts = purge_mounts()
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise InstallError("safe recursive deletion is unavailable")
+    if any(tree == mount or tree in mount.parents for tree in trees for mount in mounts):
+        raise InstallError("cannot purge addon data on a mount point")
+
+    remove_units([(unit, path) for unit, path, _, _ in targets])
+    for unit, _, _, _ in targets:
+        require_stopped(unit)
+    for link in links:
+        link.unlink()
+    for tree in trees:
+        shutil.rmtree(tree)
+    CURRENT.unlink()
+    print("Purged Telemt WEB installation files and addon-owned data.")
+    if mode == "new":
+        print("Purged the Telemt proxy managed by this addon.")
+
+
+def uninstall(purge=False):
+    if purge:
+        purge_addon()
+        return
+    own_managed = CURRENT.is_symlink() and private_json(CURRENT / "config.json").get("telemt_mode") == "new"
+    targets = [(UNIT, UNIT_PATH)]
+    if own_managed:
+        targets.append((PROXY_UNIT, PROXY_UNIT_PATH))
+    remove_units(targets)
     print(f"Stopped and removed {UNIT}; configuration and history were kept.")
     if own_managed:
         print(f"Stopped managed {PROXY_UNIT}; its data and first profile were kept.")
@@ -1035,7 +1170,10 @@ def main():
     parser.add_argument("--panel-url")
     parser.add_argument("--claim-code")
     parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--purge", action="store_true", help="also remove addon-owned data with --uninstall")
     args = parser.parse_args(argv)
+    if args.purge and not args.uninstall:
+        raise InstallError("--purge requires --uninstall")
     if args.version and not TAG.fullmatch(args.version):
         raise InstallError("--version must be a release tag such as v0.2.0")
     if os.uname().sysname != "Linux" or not Path("/run/systemd/system").is_dir():
@@ -1057,7 +1195,7 @@ def main():
     with (INSTALL_DIR / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if args.uninstall:
-            uninstall()
+            uninstall(args.purge)
         else:
             install(args, Path(base), repo)
 

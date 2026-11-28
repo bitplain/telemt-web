@@ -169,6 +169,16 @@ func (c *telemtClient) request(ctx context.Context, method, path, revision strin
 	return envelope.Revision, nil
 }
 
+func (c *telemtClient) checkHealth(ctx context.Context) error {
+	if err := c.checkWriteAccess(ctx); err != nil {
+		return err
+	}
+	if _, err := c.List(ctx); err != nil {
+		return errors.New("Telemt API unavailable")
+	}
+	return nil
+}
+
 func (c *telemtClient) checkWriteAccess(ctx context.Context) error {
 	var health struct {
 		ReadOnly *bool `json:"read_only"`

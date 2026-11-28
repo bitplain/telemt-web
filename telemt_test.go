@@ -57,6 +57,43 @@ func newMockTelemt() *mockTelemt {
 	}
 }
 
+func TestTelemtHealthRequiresWriteAccessAndWEBHost(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		health string
+		host   string
+		want   string
+	}{
+		{"healthy", `{"read_only":false}`, "web.example.org", ""},
+		{"read-only control API", `{"read_only":true}`, "web.example.org", "Telemt API is read-only"},
+		{"unknown write access", `{}`, "web.example.org", "Telemt API read-only status is unavailable"},
+		{"missing WEB host", `{"read_only":false}`, "absent.example.org", "Telemt API unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newMockTelemt()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Error("health check must not write to Telemt")
+				}
+				if r.URL.Path == "/v1/health" && r.Header.Get("Authorization") == "test-auth" {
+					_, _ = fmt.Fprintf(w, `{"ok":true,"revision":"rev-1","data":%s}`, tc.health)
+					return
+				}
+				fixture.ServeHTTP(w, r)
+			}))
+			defer server.Close()
+			client := newTelemt(server.URL, "test-auth", tc.host)
+			got := ""
+			if err := client.checkHealth(t.Context()); err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Fatalf("checkHealth() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func (m *mockTelemt) userData(name string, user mockTelemtUser) map[string]any {
 	return map[string]any{"username": name, "enabled": user.enabled, "in_runtime": true,
 		"total_octets": user.octets,

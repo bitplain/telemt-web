@@ -148,15 +148,7 @@ func serve(config runtimeConfig) error {
 		Healthy: func() error {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			if config.webUpstream != nil {
-				if err := app.telemt.checkWriteAccess(ctx); err != nil {
-					return err
-				}
-			}
-			if _, err := app.telemt.List(ctx); err != nil {
-				return errors.New("Telemt API unavailable")
-			}
-			return nil
+			return app.telemt.checkHealth(ctx)
 		},
 		// The kit's setup logs may include a one-time claim code.
 		Logf: func(string, ...any) {},
