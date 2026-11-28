@@ -1,16 +1,10 @@
 # Telemt WEB для NX Panel
 
+<a name="english-overview"></a>
+
+Русский · [English](README.en.md)
+
 **Telemt WEB** автоматически устанавливает Telegram WEB-прокси на чистый Linux-сервер или подключается к готовому Telemt. Откройте аддон кнопкой **Открыть** в NX, чтобы выдать WEB-ссылку с QR-кодом, посмотреть активные сеансы и расход трафика или отключить доступ. Войти можно по логину и паролю или через GitHub.
-
-## English overview
-
-Telemt WEB adds a web interface to NX Panel for managing Telegram WEB proxies. Open the addon from NX to issue or revoke proxy links, generate QR codes, and view active sessions and traffic history.
-
-**Set up a new proxy.** Choose `new` in the NX installation wizard. The installer downloads Telemt, configures its WEB endpoint and local Control API, obtains HTTPS certificates, and creates the first proxy profile. Point separate admin and proxy domains at the server and allow inbound TCP 80, 443, and the chosen admin port.
-
-**Connect an existing proxy.** Choose `existing` and enter the WEB hostname, loopback Control API URL, and Authorization header. The Control API needs write access to issue and revoke links.
-
-Version 0.5.0 lets you set the administrator username and password in the wizard. This sign-in method requires no GitHub account. You can also enable GitHub OAuth, either independently or alongside the local password.
 
 ## Что потребуется
 
