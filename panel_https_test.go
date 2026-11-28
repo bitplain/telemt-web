@@ -33,6 +33,11 @@ func fixtureCertificate(t *testing.T, host string, serial int64) (cert, key []by
 
 func fixtureCertificateWithValidity(t *testing.T, host string, serial int64, notBefore, notAfter time.Time) (cert, key []byte, digest string) {
 	t.Helper()
+	return fixtureCertificateWithHosts(t, []string{host}, serial, notBefore, notAfter)
+}
+
+func fixtureCertificateWithHosts(t *testing.T, hosts []string, serial int64, notBefore, notAfter time.Time) (cert, key []byte, digest string) {
+	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +46,7 @@ func fixtureCertificateWithValidity(t *testing.T, host string, serial int64, not
 		SerialNumber: big.NewInt(serial),
 		NotBefore:    notBefore,
 		NotAfter:     notAfter,
-		DNSNames:     []string{host},
+		DNSNames:     hosts,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -57,6 +62,36 @@ func fixtureCertificateWithValidity(t *testing.T, host string, serial int64, not
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}),
 		hex.EncodeToString(sum[:])
+}
+
+func TestManagedCertificateCommandRequiresBothPublicNames(t *testing.T) {
+	const adminHost = "admin.example.org"
+	const webHost = "proxy.example.net"
+	t.Setenv("NX_OPT_PUBLIC_URL", "https://"+adminHost+":9443")
+	t.Setenv("NX_OPT_TELEMT_MODE", "new")
+	t.Setenv("NX_OPT_WEB_HOST", webHost)
+	now := time.Now()
+	for _, tc := range []struct {
+		name  string
+		hosts []string
+		ok    bool
+	}{
+		{"admin and WEB SANs present", []string{adminHost, webHost}, true},
+		{"only admin SAN present", []string{adminHost}, false},
+		{"only WEB SAN present", []string{webHost}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cert, _, _ := fixtureCertificateWithHosts(t, tc.hosts, 5, now.Add(-time.Hour), now.Add(time.Hour))
+			path := filepath.Join(t.TempDir(), "cert.pem")
+			if err := os.WriteFile(path, cert, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := run([]string{"check-certificate", path}, io.Discard)
+			if (err == nil) != tc.ok {
+				t.Fatalf("check-certificate returned %v, want success = %v", err, tc.ok)
+			}
+		})
+	}
 }
 
 func TestCheckCertificateCommandChecksDNSAndValidity(t *testing.T) {
@@ -164,7 +199,7 @@ func TestPanelCertificateBootstrapsAndRenewsOverHTTPS(t *testing.T) {
 	defer cancel()
 	mux := http.NewServeMux()
 	extension.Mount(mux)
-	listener := panelHTTPS(host, state, extension)
+	listener := panelHTTPS(host, "", state, extension)
 	listener.PanelRefresh = 25 * time.Millisecond
 	done := make(chan error, 1)
 	go func() { done <- listener.Serve(ctx, addr, mux) }()

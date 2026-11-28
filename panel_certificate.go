@@ -15,7 +15,7 @@ import (
 
 const maxCertificatePEM = 1 << 20
 
-func validateAdminCertificate(certPEM []byte, host string, now time.Time) error {
+func validatePanelCertificate(certPEM []byte, adminHost, webHost string, now time.Time) error {
 	chain := bytes.TrimSpace(certPEM)
 	block, _ := pem.Decode(chain)
 	if !bytes.HasPrefix(chain, []byte("-----BEGIN CERTIFICATE-----")) || block == nil || block.Type != "CERTIFICATE" {
@@ -25,8 +25,13 @@ func validateAdminCertificate(certPEM []byte, host string, now time.Time) error 
 	if err != nil {
 		return errors.New("admin certificate could not be parsed")
 	}
-	if err := leaf.VerifyHostname(host); err != nil {
+	if err := leaf.VerifyHostname(adminHost); err != nil {
 		return errors.New("admin certificate does not cover the host in NX_OPT_PUBLIC_URL")
+	}
+	if webHost != "" {
+		if err := leaf.VerifyHostname(webHost); err != nil {
+			return errors.New("the panel certificate does not cover the host in NX_OPT_WEB_HOST")
+		}
 	}
 	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
 		return errors.New("admin certificate is not currently valid")
@@ -34,8 +39,12 @@ func validateAdminCertificate(certPEM []byte, host string, now time.Time) error 
 	return nil
 }
 
-func checkAdminCertificateFile(path string) error {
+func checkPanelCertificateFile(path string) error {
 	origin, err := adminOrigin(os.Getenv("NX_OPT_PUBLIC_URL"))
+	if err != nil {
+		return err
+	}
+	webHost, err := managedWebHost(origin.Hostname())
 	if err != nil {
 		return err
 	}
@@ -52,21 +61,22 @@ func checkAdminCertificateFile(path string) error {
 	if err != nil || len(certPEM) > maxCertificatePEM {
 		return errors.New("admin certificate file is unreadable or too large")
 	}
-	return validateAdminCertificate(certPEM, origin.Hostname(), time.Now())
+	return validatePanelCertificate(certPEM, origin.Hostname(), webHost, time.Now())
 }
 
-type adminCertificateSource struct {
-	source web.CertSource
-	host   string
+type panelCertificateSource struct {
+	source    web.CertSource
+	adminHost string
+	webHost   string
 }
 
-func (s adminCertificateSource) PanelCertificate(ctx context.Context, have string) ([]byte, []byte, error) {
+func (s panelCertificateSource) PanelCertificate(ctx context.Context, have string) ([]byte, []byte, error) {
 	certPEM, keyPEM, err := s.source.PanelCertificate(ctx, have)
 	if err != nil || certPEM == nil {
 		// The panel sends no PEM when the current cached certificate matches.
 		return certPEM, keyPEM, err
 	}
-	if err := validateAdminCertificate(certPEM, s.host, time.Now()); err != nil {
+	if err := validatePanelCertificate(certPEM, s.adminHost, s.webHost, time.Now()); err != nil {
 		return nil, nil, err
 	}
 	return certPEM, keyPEM, nil

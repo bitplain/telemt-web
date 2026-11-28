@@ -70,12 +70,7 @@ func newTelemt(baseURL, authHeader, webHost string) *telemtClient {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Scheme != "http" || !net.ParseIP(parsed.Hostname()).IsLoopback() ||
-		(parsed.Path != "" && parsed.Path != "/") || parsed.RawPath != "" || parsed.User != nil ||
-		parsed.RawQuery != "" || parsed.ForceQuery || strings.Contains(baseURL, "#") {
-		client.configErr = errors.New("NX_OPT_TELEMT_API_URL must be a loopback HTTP origin with an explicit port")
-	} else if _, err := portNumber(parsed.Port()); err != nil {
+	if _, err := loopbackHTTPOrigin(baseURL); err != nil {
 		client.configErr = errors.New("NX_OPT_TELEMT_API_URL must be a loopback HTTP origin with an explicit port")
 	} else if strings.TrimSpace(authHeader) == "" || strings.IndexFunc(authHeader, func(r rune) bool { return r < ' ' || r == 127 }) >= 0 {
 		client.configErr = errors.New("telemt_auth must contain a single Authorization header value")
@@ -172,6 +167,22 @@ func (c *telemtClient) request(ctx context.Context, method, path, revision strin
 		return "", errors.New("Unexpected Telemt response")
 	}
 	return envelope.Revision, nil
+}
+
+func (c *telemtClient) checkWriteAccess(ctx context.Context) error {
+	var health struct {
+		ReadOnly *bool `json:"read_only"`
+	}
+	if _, err := c.request(ctx, http.MethodGet, "/v1/health", "", nil, &health); err != nil {
+		return errors.New("Telemt API health could not be verified")
+	}
+	if health.ReadOnly == nil {
+		return errors.New("Telemt API read-only status is unavailable")
+	}
+	if *health.ReadOnly {
+		return errors.New("Telemt API is read-only")
+	}
+	return nil
 }
 
 func (c *telemtClient) config(ctx context.Context) (webConfig, string, error) {

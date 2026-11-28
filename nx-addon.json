@@ -1,8 +1,8 @@
 {
   "api": 1,
   "description": {
-    "en": "Manage Telegram WEB proxy links, QR codes, active sessions, and traffic history on your Telemt server.",
-    "ru": "Управление WEB-ссылками Telegram, QR-кодами, активными сеансами и историей трафика на вашем сервере Telemt."
+    "en": "Set up a new Telemt WEB proxy or manage an existing Telemt server. Issue Telegram WEB links with QR codes and track sessions and traffic.",
+    "ru": "Установка нового Telegram WEB-прокси Telemt или подключение готового. Выдача ссылок и QR-кодов, просмотр сеансов и трафика."
   },
   "docs": "https://github.com/bitplain/telemt-web#readme",
   "events": [
@@ -16,10 +16,27 @@
     },
     "options": [
       {
+        "choices": [
+          "existing",
+          "new"
+        ],
+        "default": "new",
+        "help": {
+          "en": "existing: connect to a working Telemt server. new: install Telemt and its HTTPS WEB endpoint on a clean host.",
+          "ru": "existing — подключить готовый Telemt. new — установить новый Telemt и поднять WEB-прокси по HTTPS на чистом сервере."
+        },
+        "key": "telemt_mode",
+        "label": {
+          "en": "Telemt setup mode",
+          "ru": "Режим установки Telemt"
+        },
+        "type": "choice"
+      },
+      {
         "default": 8090,
         "help": {
-          "en": "Use a free TCP port from 1024 to 65535. In panel mode the public address also uses this port.",
-          "ru": "Выберите свободный TCP-порт от 1024 до 65535. В режиме panel у публичного адреса тот же порт."
+          "en": "Use a free TCP port from 1024 to 65535. In panel mode the admin URL uses this port. For a new Telemt, reserve port 443 for the proxy.",
+          "ru": "Свободный TCP-порт от 1024 до 65535. В режиме panel у админки тот же порт. Для нового Telemt порт 443 нужен WEB-прокси."
         },
         "key": "port",
         "label": {
@@ -30,13 +47,14 @@
       },
       {
         "choices": [
+          "acme-http",
           "panel",
           "off"
         ],
-        "default": "panel",
+        "default": "acme-http",
         "help": {
-          "en": "panel: a certificate from NX. off: HTTP on loopback behind your existing HTTPS reverse proxy.",
-          "ru": "panel: сертификат из NX. off: локальный HTTP за вашим существующим HTTPS-прокси."
+          "en": "For a new Telemt use acme-http to issue HTTPS automatically on ports 80 and 443, or panel with a certificate covering both domains. For an existing server choose panel or off.",
+          "ru": "Для нового Telemt acme-http сам выпускает HTTPS на портах 80 и 443. Режим panel использует сертификат NX на оба домена. Для готового Telemt выберите panel или off."
         },
         "key": "https",
         "label": {
@@ -44,6 +62,33 @@
           "ru": "Сертификат HTTPS"
         },
         "type": "choice"
+      },
+      {
+        "default": false,
+        "help": {
+          "en": "Accept the subscriber agreement at https://letsencrypt.org/repository/ to issue HTTPS certificates.",
+          "ru": "Для автоматического выпуска сертификатов примите условия центра сертификации на https://letsencrypt.org/repository/"
+        },
+        "key": "acme_terms",
+        "label": {
+          "en": "Accept Let's Encrypt subscriber terms",
+          "ru": "Принять условия Let's Encrypt"
+        },
+        "type": "bool",
+        "when": {
+          "https": "acme-http"
+        }
+      },
+      {
+        "key": "acme_email",
+        "label": {
+          "en": "ACME account email (optional)",
+          "ru": "Email для ACME (необязательно)"
+        },
+        "type": "string",
+        "when": {
+          "https": "acme-http"
+        }
       },
       {
         "help": {
@@ -60,8 +105,8 @@
       },
       {
         "help": {
-          "en": "The existing Telemt WEB vhost, without scheme, port or path.",
-          "ru": "Имя существующего WEB-vhost в Telemt, без схемы, порта и пути."
+          "en": "The proxy hostname without scheme, port or path. For a new Telemt this is a separate domain pointing to the selected host.",
+          "ru": "Домен прокси без схемы, порта и пути. Для нового Telemt нужен отдельный домен, который указывает на выбранный сервер."
         },
         "key": "web_host",
         "label": {
@@ -70,6 +115,21 @@
         },
         "required": true,
         "type": "string"
+      },
+      {
+        "help": {
+          "en": "Leave empty to use the WEB hostname's single IPv4 DNS answer. Set the server's exact public IPv4 for NAT setups.",
+          "ru": "Оставьте пустым, чтобы взять единственную A-запись WEB-домена. Для сервера за NAT можно указать его точный публичный IPv4."
+        },
+        "key": "telemt_public_ip",
+        "label": {
+          "en": "Public IPv4 of the proxy",
+          "ru": "Публичный IPv4 WEB-прокси"
+        },
+        "type": "string",
+        "when": {
+          "telemt_mode": "new"
+        }
       },
       {
         "default": "http://127.0.0.1:9091",
@@ -82,7 +142,10 @@
           "en": "Telemt Control API",
           "ru": "Адрес Telemt Control API"
         },
-        "type": "url"
+        "type": "url",
+        "when": {
+          "telemt_mode": "existing"
+        }
       },
       {
         "help": {
@@ -95,7 +158,10 @@
           "ru": "Заголовок Authorization для Telemt"
         },
         "required": true,
-        "type": "secret"
+        "type": "secret",
+        "when": {
+          "telemt_mode": "existing"
+        }
       },
       {
         "key": "github_client_id",
@@ -152,9 +218,9 @@
     }
   ],
   "setup": "/nx/setup",
-  "signature": "6lKq1PxzmWgFn6O/c8kU4umG6/GWBwC6xonJwEbpEejq9nYEYDjPnokme25HtV/U3lfDuE+jsWCdPHZdq4tSAg==",
+  "signature": "PCcOBRoqJNbm0khjqkzIenNk1FTZ390/Ezxk7su6T5KI9WZ08xvcH69y86Sjmlix43Sv+dGCAT1PWN3gHOGcCA==",
   "slug": "telemt-web",
   "ui": "/",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "webhook": "/nx/events"
 }

@@ -21,8 +21,83 @@ func validTestEnvironment(t *testing.T) {
 	t.Setenv("NX_OPT_PUBLIC_URL", "https://ADMIN.example.org:9443/")
 	t.Setenv("NX_OPT_WEB_HOST", "PROXY.example.net")
 	t.Setenv("NX_OPT_TELEMT_API_URL", "http://127.0.0.2:9999/")
-	for _, option := range []string{"NX_OPT_LISTEN", "NX_OPT_PORT", "NX_OPT_TIME_ZONE", "NX_OPT_HTTPS"} {
+	for _, option := range []string{
+		"NX_OPT_LISTEN", "NX_OPT_PORT", "NX_OPT_TIME_ZONE", "NX_OPT_HTTPS", "NX_OPT_TELEMT_MODE",
+		"NX_OPT_TELEMT_WEB_UPSTREAM", "NX_OPT_ACME_TERMS", "NX_OPT_ACME_EMAIL", "NX_OPT_ACME_DIRECTORY",
+	} {
 		t.Setenv(option, "")
+	}
+}
+
+func TestManagedACMEOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, value string
+		ok               bool
+	}{
+		{"default Let's Encrypt directory, no email", "", "", true},
+		{"optional email", "NX_OPT_ACME_EMAIL", "owner@example.org", true},
+		{"valid HTTPS directory", "NX_OPT_ACME_DIRECTORY", "https://acme.example.org:14000/dir", true},
+		{"secure directory required", "NX_OPT_ACME_DIRECTORY", "http://acme.example.org/dir", false},
+		{"directory credentials rejected", "NX_OPT_ACME_DIRECTORY", "https://account:secret@acme.example.org/dir", false},
+		{"invalid email rejected", "NX_OPT_ACME_EMAIL", "owner", false},
+		{"consent required", "NX_OPT_ACME_TERMS", "", false},
+		{"existing mode must not enter managed ACME", "NX_OPT_TELEMT_MODE", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			validTestEnvironment(t)
+			t.Setenv("NX_OPT_TELEMT_MODE", "new")
+			t.Setenv("NX_OPT_HTTPS", "acme-http")
+			t.Setenv("NX_OPT_PORT", "9443")
+			t.Setenv("NX_OPT_TELEMT_WEB_UPSTREAM", "http://127.0.0.1:18080")
+			t.Setenv("NX_OPT_ACME_TERMS", "true")
+			if tc.key != "" {
+				t.Setenv(tc.key, tc.value)
+			}
+			err := run([]string{"check-config"}, io.Discard)
+			if (err == nil) != tc.ok {
+				t.Fatalf("ACME configuration check returned %v, want success = %v", err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestManagedConfigValidatesPublicAndPrivateEndpoints(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, value string
+	}{
+		{"admin HTTPS required", "NX_OPT_HTTPS", "off"},
+		{"different WEB hostname required", "NX_OPT_WEB_HOST", "admin.example.org"},
+		{"WEB upstream must be present", "NX_OPT_TELEMT_WEB_UPSTREAM", ""},
+		{"WEB upstream must be a loopback", "NX_OPT_TELEMT_WEB_UPSTREAM", "http://192.0.2.2:18080"},
+		{"WEB upstream must be an origin", "NX_OPT_TELEMT_WEB_UPSTREAM", "http://127.0.0.1:18080/v1"},
+		{"WEB upstream cannot expose Control API", "NX_OPT_TELEMT_WEB_UPSTREAM", "http://127.0.0.1:9999"},
+		{"unknown mode rejected", "NX_OPT_TELEMT_MODE", "unrecognized"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			validTestEnvironment(t)
+			t.Setenv("NX_OPT_TELEMT_MODE", "new")
+			t.Setenv("NX_OPT_HTTPS", "panel")
+			t.Setenv("NX_OPT_PORT", "9443")
+			t.Setenv("NX_OPT_TELEMT_WEB_UPSTREAM", "http://127.0.0.1:18080")
+			t.Setenv(tc.key, tc.value)
+			if err := run([]string{"check-config"}, io.Discard); err == nil {
+				t.Fatal("managed Telemt accepted unsafe or incomplete configuration")
+			}
+		})
+	}
+	validTestEnvironment(t)
+	t.Setenv("NX_OPT_TELEMT_MODE", "new")
+	t.Setenv("NX_OPT_HTTPS", "panel")
+	t.Setenv("NX_OPT_TELEMT_WEB_UPSTREAM", "http://127.0.0.1:18080")
+	t.Setenv("NX_OPT_PUBLIC_URL", "https://admin.example.org")
+	t.Setenv("NX_OPT_PORT", "443")
+	if err := run([]string{"check-config"}, io.Discard); err == nil {
+		t.Fatal("managed Telemt accepted an admin listener on the public WEB port")
+	}
+	t.Setenv("NX_OPT_PUBLIC_URL", "https://admin.example.org:9443")
+	t.Setenv("NX_OPT_PORT", "9443")
+	if err := run([]string{"check-config"}, io.Discard); err != nil {
+		t.Fatalf("valid managed Telemt configuration was rejected: %v", err)
 	}
 }
 

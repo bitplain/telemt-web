@@ -39,6 +39,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import ssl
@@ -58,6 +59,20 @@ INSTALL_DIR = Path("/opt/nx-addons") / SLUG
 CURRENT = INSTALL_DIR / "current"
 CONFIG_PATH = Path("/etc/nx-addon-telemt-web/config.json")
 STATE_PATH = Path("/var/lib/nx-addon-telemt-web")
+PROXY_UNIT = "nx-addon-telemt-web-proxy.service"
+PROXY_UNIT_PATH = UNIT_PATH.with_name(PROXY_UNIT)
+PROXY_STATE = STATE_PATH.with_name("nx-addon-telemt-web-proxy")
+PROXY_CONFIG = "telemt.toml"
+PROXY_SEED = "telemt-seed.toml"
+PROXY_DECOY = "telemt-site"
+DECOY_MARKER = "Site available"
+TELEMT_VERSION = "3.5.17"
+PROXY_BINARY = f"managed-telemt-{TELEMT_VERSION}"
+# Checksums of the official portable Linux release assets.
+TELEMT_ASSETS = {
+    "x86_64": ("telemt-x86_64-linux-musl.tar.gz", "f1591635849e0aad31f147692b21726da2f49499aae3ece79f8760c92925133a"),
+    "aarch64": ("telemt-aarch64-linux-musl.tar.gz", "c80b0159b41cf410b2a87cf62676d67a16a537bd7207602b60dd9ce56e14d1f6"),
+}
 BINARY = "telemt-web"
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
 DIGEST = re.compile(r"[a-fA-F0-9]{64}")
@@ -73,7 +88,13 @@ OPTION_NAMES = {
     "port": "NX_OPT_PORT",
     "time_zone": "NX_OPT_TIME_ZONE",
     "https": "NX_OPT_HTTPS",
+    "telemt_mode": "NX_OPT_TELEMT_MODE",
+    "acme_email": "NX_OPT_ACME_EMAIL",
+    "acme_terms": "NX_OPT_ACME_TERMS",
 }
+PROXY_OPTIONS = {"telemt_public_ip"}
+GENERATED_PROXY_OPTIONS = {"telemt_web_upstream"}
+PRIVATE_ACME_OPTIONS = {"acme_directory"}
 GITHUB_OPTIONS = {
     "github_client_id": "clientId",
     "github_client_secret": "clientSecret",
@@ -92,6 +113,37 @@ EnvironmentFile={CURRENT}/runtime.env
 LoadCredential=github_oauth:{CURRENT}/credentials/github_oauth
 LoadCredential=telemt_auth:{CURRENT}/credentials/telemt_auth
 ExecStart={CURRENT}/{BINARY}
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+"""
+PROXY_UNIT_TEXT = f"""[Unit]
+Description=Telemt proxy managed by the Telemt WEB addon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory={PROXY_STATE.name}
+StateDirectoryMode=0700
+WorkingDirectory={PROXY_STATE}
+LoadCredential=seed:{CURRENT}/{PROXY_SEED}
+ExecStartPre=/bin/sh -eu -c 'if [ ! -f "$$STATE_DIRECTORY/{PROXY_CONFIG}" ]; then [ ! -e "$$STATE_DIRECTORY/.initialized" ]; install -m 0600 "$$CREDENTIALS_DIRECTORY/seed" "$$STATE_DIRECTORY/{PROXY_CONFIG}"; fi; touch "$$STATE_DIRECTORY/.initialized"'
+ExecStart={CURRENT}/{PROXY_BINARY} {PROXY_CONFIG}
 Restart=on-failure
 RestartSec=3s
 NoNewPrivileges=yes
@@ -139,7 +191,7 @@ def private_json(path):
             config = json.loads(raw)
         except (ValueError, UnicodeError):
             raise InstallError("configuration contains invalid JSON") from None
-    if not isinstance(config, dict) or set(config) - set(OPTION_NAMES) - {"github_oauth", "telemt_auth"}:
+    if not isinstance(config, dict) or set(config) - set(OPTION_NAMES) - PROXY_OPTIONS - GENERATED_PROXY_OPTIONS - PRIVATE_ACME_OPTIONS - {"github_oauth", "telemt_auth"}:
         raise InstallError("configuration contains unknown fields")
     return config
 
@@ -247,7 +299,7 @@ def read_options(config, options):
     github = dict(github)
     for option in options:
         key, sep, value = option.partition("=")
-        if not sep or key not in {*OPTION_NAMES, *GITHUB_OPTIONS, "telemt_auth"}:
+        if not sep or key not in {*OPTION_NAMES, *PROXY_OPTIONS, *GITHUB_OPTIONS, "telemt_auth"}:
             raise InstallError("unknown or invalid installation option")
         if key == "github_user_id":
             if not re.fullmatch(r"[1-9][0-9]{0,18}", value) or int(value) > 9223372036854775807:
@@ -262,9 +314,9 @@ def read_options(config, options):
 
 def binding(config):
     https = config.get("https", "off")
-    if https not in ("panel", "off"):
-        raise InstallError("https must be panel or off")
-    default_listen = "0.0.0.0" if https == "panel" else "127.0.0.1"
+    if https not in ("panel", "acme-http", "off"):
+        raise InstallError("https must be panel, acme-http, or off")
+    default_listen = "127.0.0.1" if https == "off" else "0.0.0.0"
     raw_address = config.get("listen", default_listen)
     try:
         if not isinstance(raw_address, str) or "%" in raw_address:
@@ -302,6 +354,212 @@ def select_port(address, port, automatic, active_binding):
     raise InstallError(f"TCP port {port} on {address} is already in use; choose a different port")
 
 
+def telemt_public_ip(value, host):
+    if value is None or value == "":
+        try:
+            addresses = {item[4][0] for item in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)}
+        except OSError:
+            addresses = set()
+        if len(addresses) != 1:
+            raise InstallError("the Telegram WEB hostname needs exactly one IPv4 address or an explicit public IPv4")
+        value = addresses.pop()
+    try:
+        if not isinstance(value, str):
+            raise ValueError
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise InstallError("Telemt public address must be an IPv4 address") from None
+    if address.is_unspecified or address.is_loopback or address.is_multicast or address.is_link_local or int(address) == 0xffffffff:
+        raise InstallError("Telemt public address must identify a usable non-loopback IPv4 address")
+    return str(address)
+
+
+def managed_port(preferred, excluded):
+    if preferred not in excluded:
+        port = select_port("127.0.0.1", preferred, True, None)
+        if port not in excluded:
+            return port
+    for _ in range(20):
+        port = bind_probe("127.0.0.1", 0)
+        if port not in excluded:
+            return port
+    raise InstallError("could not reserve distinct loopback ports for Telemt")
+
+
+def configure_managed(config, old_config, was_active):
+    public_url = config.get("public_url", "")
+    admin_host = urlsplit(public_url).hostname if isinstance(public_url, str) else None
+    host = config.get("web_host")
+    if (
+        not isinstance(host, str) or not 3 <= len(host) <= 253
+        or not re.fullmatch(r"(?i)[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
+    ):
+        raise InstallError("new Telemt requires a Telegram WEB hostname without a scheme or port")
+    host = config["web_host"] = host.lower()
+    mode = config["https"]
+    if mode not in ("panel", "acme-http") or not admin_host or admin_host == host:
+        raise InstallError("new Telemt requires panel HTTPS or ACME HTTP-01 and separate admin and Telegram WEB hostnames")
+    if config["port"] == 443:
+        raise InstallError("new Telemt requires the admin to use a port other than TCP 443")
+    for port in (443, 80) if mode == "acme-http" else (443,):
+        if was_active and (port == 443 or (old_config and old_config.get("https") == "acme-http")):
+            continue
+        try:
+            bind_probe("0.0.0.0", port)
+        except OSError:
+            purpose = "ACME HTTP-01 validation" if port == 80 else "the new Telegram WEB proxy"
+            raise InstallError(f"TCP {port} is unavailable; {purpose} requires this port") from None
+
+    if old_config is not None:
+        if host != old_config["web_host"] or config.get("telemt_public_ip") not in (None, "", old_config["telemt_public_ip"]):
+            raise InstallError("the hostname and IPv4 of an existing managed Telemt installation cannot be changed by an update")
+        for key in ("telemt_public_ip", "telemt_api_url", "telemt_auth", "telemt_web_upstream"):
+            config[key] = old_config[key]
+        return
+
+    config["telemt_public_ip"] = telemt_public_ip(config.get("telemt_public_ip"), host)
+    excluded = {443, config["port"]}
+    api_port = managed_port(9091, excluded)
+    web_port = managed_port(18080, excluded | {api_port})
+    config["telemt_api_url"] = f"http://127.0.0.1:{api_port}"
+    config["telemt_web_upstream"] = f"http://127.0.0.1:{web_port}"
+    config["telemt_auth"] = "Bearer " + secrets.token_urlsafe(32)
+
+
+def configure_acme(config, managed):
+    if config["https"] != "acme-http":
+        for key in ("acme_email", "acme_terms", "acme_directory"):
+            config.pop(key, None)
+        return
+    if not managed:
+        raise InstallError("ACME HTTP-01 is available when installing a new Telemt")
+    terms = config.get("acme_terms")
+    if terms is not True and terms != "true":
+        raise InstallError("ACME HTTP-01 requires explicit acceptance of the certificate authority's terms")
+    config["acme_terms"] = "true"
+    if config.get("acme_email") == "":
+        config.pop("acme_email")
+    if "acme_directory" in config:
+        directory = config["acme_directory"]
+        target = urlsplit(directory) if isinstance(directory, str) else None
+        if target is None or target.scheme != "https" or not target.hostname or target.username or target.password or target.fragment:
+            raise InstallError("private ACME directory must be an HTTPS URL without credentials or a fragment")
+
+
+def stage_telemt(stage, base, old, config):
+    seed = stage / PROXY_SEED
+    if old is not None:
+        shutil.copyfile(old / PROXY_SEED, seed)
+    else:
+        api_port = urlsplit(config["telemt_api_url"]).port
+        web_port = urlsplit(config["telemt_web_upstream"]).port
+        auth = json.dumps(config["telemt_auth"])
+        host = json.dumps(config["web_host"])
+        public_addr = json.dumps(f"{config['telemt_public_ip']}:443")
+        first_secret = secrets.token_hex(16)
+        seed.write_text(f"""[general]
+use_middle_proxy = false
+
+[general.modes]
+classic = false
+secure = true
+tls = false
+
+[general.links]
+show = []
+
+[server]
+port = {web_port}
+
+[server.api]
+enabled = true
+listen = "127.0.0.1:{api_port}"
+whitelist = ["127.0.0.1/32"]
+auth_header = {auth}
+read_only = false
+
+[[server.listeners]]
+ip = "127.0.0.1"
+port = {web_port}
+transport = "web"
+proxy_protocol = false
+web_client_ip_source = "x_forwarded_for"
+web_trusted_proxy_cidrs = ["127.0.0.1/32"]
+
+[censorship]
+mask = false
+tls_emulation = false
+
+[access.users]
+nx-first-web = "{first_secret}"
+
+[web]
+enabled = true
+carrier = "https"
+carriers = false
+carrier_learning = false
+
+[[web.vhosts]]
+host = {host}
+public_addr = {public_addr}
+
+[web.vhosts.decoy]
+mode = "static_directory"
+directory = "{INSTALL_DIR}/{PROXY_DECOY}"
+index = "index.html"
+
+[[web.vhosts.profiles]]
+user = "nx-first-web"
+secret_mode = "dd"
+max_sessions = 8
+max_streams = 512
+max_streams_per_session = 64
+""", encoding="utf-8")
+    directory = stage / PROXY_DECOY
+    directory.mkdir()
+    directory.chmod(0o755)
+    index = directory / "index.html"
+    index.write_text(f"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{DECOY_MARKER}</title><h1>{DECOY_MARKER}</h1></html>\n", encoding="utf-8")
+    index.chmod(0o644)
+    binary = stage / PROXY_BINARY
+    if old is not None and (old / PROXY_BINARY).is_file():
+        shutil.copyfile(old / PROXY_BINARY, binary)
+    else:
+        asset, checksum = TELEMT_ASSETS[os.uname().machine]
+        archive = stage / "telemt-upstream.tar.gz"
+        if (base / asset).is_file():
+            shutil.copyfile(base / asset, archive)
+        else:
+            download(f"https://github.com/telemt/telemt/releases/download/{TELEMT_VERSION}/{asset}", archive, 50 * 1024 * 1024)
+        if not hmac.compare_digest(archive_digest(archive), checksum):
+            raise InstallError("the upstream Telemt archive does not match its pinned checksum")
+        with tarfile.open(archive, "r:gz") as package:
+            member = package.next()
+            if member is None or member.name != "telemt" or not member.isfile() or not 0 < member.size <= 50 * 1024 * 1024:
+                raise InstallError("expected a single binary in the upstream Telemt archive")
+            with package.extractfile(member) as data, binary.open("wb") as output:
+                shutil.copyfileobj(data, output)
+            if package.next() is not None:
+                raise InstallError("unexpected file in the upstream Telemt archive")
+        archive.unlink()
+    binary.chmod(0o755)
+
+
+def install_decoy(stage):
+    pending = stage / PROXY_DECOY
+    destination = INSTALL_DIR / PROXY_DECOY
+    if destination.exists() or destination.is_symlink():
+        if destination.is_symlink() or not destination.is_dir():
+            raise InstallError("managed Telemt static site path must be a real directory")
+        mode = destination.stat()
+        if mode.st_uid != 0 or mode.st_mode & 0o022:
+            raise InstallError("managed Telemt static site path must be protected and owned by root")
+        shutil.rmtree(pending)
+        return False
+    pending.rename(destination)
+    return True
+
+
 def prepare_config(args, stage, old, was_active=False):
     old_config = private_json(old / "config.json") if old else None
     source = Path(args.config) if args.config else CONFIG_PATH
@@ -318,13 +576,24 @@ def prepare_config(args, stage, old, was_active=False):
     read_options(config, args.opt)
     config.setdefault("https", "off")
     config.setdefault("telemt_api_url", DEFAULT_TELEMT_API)
+    config.setdefault("telemt_mode", old_config.get("telemt_mode", "existing") if old_config else "existing")
+    if config["telemt_mode"] not in ("existing", "new"):
+        raise InstallError("telemt_mode must be existing or new")
     if old_config is not None:
+        if old_config.get("telemt_mode", "existing") != config["telemt_mode"]:
+            raise InstallError("new Telemt requires a separate install; the mode of an installed addon cannot be changed")
         config.setdefault("port", old_config.get("port", DEFAULT_PORT))
     automatic = old is None and not args.claim_code and config["https"] == "off" and "port" not in config
     address, port = binding(config)
     active_binding = binding(old_config) if old_config is not None and was_active else None
     config["listen"] = address
     config["port"] = select_port(address, port, automatic, active_binding)
+    managed = config["telemt_mode"] == "new"
+    configure_acme(config, managed)
+    if managed:
+        configure_managed(config, old_config, was_active)
+    elif PROXY_OPTIONS.intersection(config) or GENERATED_PROXY_OPTIONS.intersection(config):
+        raise InstallError("managed Telemt settings require the new mode")
 
     env = {}
     for key, name in OPTION_NAMES.items():
@@ -336,6 +605,10 @@ def prepare_config(args, stage, old, was_active=False):
         if not isinstance(value, str) or not value or any(ord(char) < 32 for char in value):
             raise InstallError(f"invalid option: {key}")
         env[name] = value
+    if managed:
+        env["NX_OPT_TELEMT_WEB_UPSTREAM"] = config["telemt_web_upstream"]
+    if config["https"] == "acme-http" and "acme_directory" in config:
+        env["NX_OPT_ACME_DIRECTORY"] = config["acme_directory"]
     registration = old / "registration.json" if old else None
     if registration and registration.is_file():
         env.update(json.loads(registration.read_text(encoding="utf-8")))
@@ -366,15 +639,28 @@ def prepare_config(args, stage, old, was_active=False):
     return env
 
 
-class PanelCertProbe(http.client.HTTPSConnection):
+class LocalHTTPSProbe(http.client.HTTPSConnection):
+    def __init__(self, address, public_host, port, context=None):
+        self.probe_context = context or ssl.create_default_context()
+        super().__init__(public_host, port, context=self.probe_context, timeout=2)
+        self.probe_address = address
+
+    def connect(self):
+        stream = socket.create_connection((self.probe_address, self.port), self.timeout)
+        try:
+            self.sock = self.probe_context.wrap_socket(stream, server_hostname=self.host)
+        except BaseException:
+            stream.close()
+            raise
+
+
+class PanelCertProbe(LocalHTTPSProbe):
     def __init__(self, address, public_host, port):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.check_hostname = False
         # Local readiness requests have no credentials. Pin the leaf before HTTP.
         context.verify_mode = ssl.CERT_NONE
-        super().__init__(public_host, port, context=context, timeout=2)
-        self.probe_address = address
-        self.probe_context = context
+        super().__init__(address, public_host, port, context)
 
     def connect(self):
         with (STATE_PATH / "tls-panel/cert.pem").open(encoding="ascii") as handle:
@@ -382,15 +668,10 @@ class PanelCertProbe(http.client.HTTPSConnection):
         if match is None:
             raise OSError("panel certificate cache has no leaf")
         leaf = ssl.PEM_cert_to_DER_cert(match.group(0))
-        stream = socket.create_connection((self.probe_address, self.port), self.timeout)
-        try:
-            self.sock = self.probe_context.wrap_socket(stream, server_hostname=self.host)
-            if not hmac.compare_digest(leaf, self.sock.getpeercert(binary_form=True) or b""):
-                raise ssl.SSLError("local TLS certificate did not match the panel cache")
-        except BaseException:
-            stream.close()
+        super().connect()
+        if not hmac.compare_digest(leaf, self.sock.getpeercert(binary_form=True) or b""):
             self.close()
-            raise
+            raise ssl.SSLError("local TLS certificate did not match the panel cache")
 
 
 def probe(connection, path):
@@ -406,12 +687,16 @@ def ready(env, version):
     listen = env["NX_OPT_LISTEN"]
     local = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(listen, listen)
     port = int(env["NX_OPT_PORT"])
-    https = env["NX_OPT_HTTPS"] == "panel"
-    if https:
-        client = PanelCertProbe(local, urlsplit(env["NX_OPT_PUBLIC_URL"]).hostname, port)
-    else:
+    mode = env["NX_OPT_HTTPS"]
+    https_probe = PanelCertProbe if mode == "panel" else LocalHTTPSProbe
+    if mode == "off":
         client = http.client.HTTPConnection(local, port, timeout=2)
-    deadline = time.monotonic() + (45 if https else 20)
+    else:
+        client = https_probe(local, urlsplit(env["NX_OPT_PUBLIC_URL"]).hostname, port)
+    managed = env.get("NX_OPT_TELEMT_MODE") == "new"
+    web_probe = https_probe("127.0.0.1", env["NX_OPT_WEB_HOST"], 443) if managed else None
+    certificate_env = {key: env[key] for key in ("NX_OPT_PUBLIC_URL", "NX_OPT_TELEMT_MODE", "NX_OPT_WEB_HOST")}
+    deadline = time.monotonic() + {"acme-http": 100, "panel": 45, "off": 20}[mode]
     certificate_rejected = False
     while time.monotonic() < deadline:
         try:
@@ -422,21 +707,28 @@ def ready(env, version):
                     if status == 200 and len(body) <= 65536:
                         manifest = json.loads(body)
                         if isinstance(manifest, dict) and manifest.get("slug") == SLUG and manifest.get("version") == version:
-                            if not https:
+                            if mode == "off":
                                 return
-                            check = subprocess.run(
-                                [str(CURRENT / BINARY), "check-certificate", str(STATE_PATH / "tls-panel/cert.pem")],
-                                env={"NX_OPT_PUBLIC_URL": env["NX_OPT_PUBLIC_URL"]},
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            )
-                            if check.returncode == 0:
+                            if mode == "panel":
+                                check = subprocess.run(
+                                    [str(CURRENT / BINARY), "check-certificate", str(STATE_PATH / "tls-panel/cert.pem")],
+                                    env=certificate_env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                )
+                                if check.returncode != 0:
+                                    certificate_rejected = True
+                                    time.sleep(0.5)
+                                    continue
+                            if web_probe is None:
                                 return
-                            certificate_rejected = True
+                            status, body = probe(web_probe, "/")
+                            if status == 200 and DECOY_MARKER.encode() in body:
+                                return
         except (OSError, ValueError, http.client.HTTPException):
             pass
         time.sleep(0.5)
     if certificate_rejected:
-        raise InstallError("the cached NX certificate is not valid for the public admin hostname")
+        raise InstallError("the cached NX certificate is not valid for the configured public hostname(s)")
     raise InstallError("service health check failed; check Telemt Control API, the certificate mode and the addon journal")
 
 
@@ -450,43 +742,76 @@ def switch_current(target):
     link.replace(CURRENT)
 
 
-def write_unit(content):
-    with tempfile.NamedTemporaryFile(dir=UNIT_PATH.parent, delete=False) as handle:
+def write_unit(content, target=UNIT_PATH):
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
         path = Path(handle.name)
         handle.write(content)
     path.chmod(0o644)
-    path.replace(UNIT_PATH)
+    path.replace(target)
 
 
 def uninstall():
-    if UNIT_PATH.is_file():
-        checked_run("systemctl", "disable", "--now", UNIT)
-        UNIT_PATH.unlink()
+    own_managed = CURRENT.is_symlink() and private_json(CURRENT / "config.json").get("telemt_mode") == "new"
+    targets = [(UNIT, UNIT_PATH)]
+    if own_managed:
+        targets.append((PROXY_UNIT, PROXY_UNIT_PATH))
+    removed = False
+    for unit, path in targets:
+        if path.is_file():
+            checked_run("systemctl", "disable", "--now", unit)
+            path.unlink()
+            removed = True
+    if removed:
         checked_run("systemctl", "daemon-reload")
     print(f"Stopped and removed {UNIT}; configuration and history were kept.")
+    if own_managed:
+        print(f"Stopped managed {PROXY_UNIT}; its data and first profile were kept.")
 
 
 def install(args, base, repo):
     old = CURRENT.resolve(strict=True) if CURRENT.is_symlink() else None
     backup_unit = UNIT_PATH.read_bytes() if UNIT_PATH.is_file() else None
     was_active = subprocess.run(["systemctl", "is-active", "--quiet", UNIT]).returncode == 0
+    proxy_backup = None
+    proxy_was_active = False
+    proxy_state_before = PROXY_STATE.exists() or PROXY_STATE.is_symlink() or (PROXY_STATE.parent / "private" / PROXY_STATE.name).exists()
+    managed = False
+    created_decoy = False
     stage = Path(tempfile.mkdtemp(prefix="release-", dir=INSTALL_DIR))
     switching = False
     committed = False
     try:
         stage_package(args, base, repo, stage)
         env = prepare_config(args, stage, old, was_active)
+        managed = env["NX_OPT_TELEMT_MODE"] == "new"
         version = subprocess.check_output([str(stage / BINARY), "version"], text=True).strip()
         if not TAG.fullmatch("v" + version) or (args.version and args.version != "v" + version):
             raise InstallError("binary version does not match the release tag")
+        if managed:
+            if old is None and (PROXY_UNIT_PATH.exists() or PROXY_UNIT_PATH.is_symlink() or proxy_state_before):
+                raise InstallError("managed Telemt service or state already exists; use a clean host or restore its addon configuration")
+            proxy_backup = PROXY_UNIT_PATH.read_bytes() if PROXY_UNIT_PATH.is_file() else None
+            proxy_was_active = subprocess.run(["systemctl", "is-active", "--quiet", PROXY_UNIT]).returncode == 0
+            stage_telemt(stage, base, old, private_json(stage / "config.json"))
+            created_decoy = install_decoy(stage)
         stage.chmod(0o755)
         switching = True
         switch_current(stage)
-        write_unit(UNIT_TEXT.encode())
+        unit_text = UNIT_TEXT
+        if managed:
+            unit_text = unit_text.replace(
+                "After=network.target", f"After=network.target {PROXY_UNIT}\nRequires={PROXY_UNIT}"
+            ).replace(
+                "CapabilityBoundingSet=\n", "CapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE\n"
+            )
+            write_unit(PROXY_UNIT_TEXT.encode(), PROXY_UNIT_PATH)
+        write_unit(unit_text.encode())
         checked_run("systemctl", "daemon-reload")
+        if managed:
+            checked_run("systemctl", "restart", PROXY_UNIT)
         checked_run("systemctl", "restart", UNIT)
         ready(env, version)
-        checked_run("systemctl", "enable", UNIT)
+        checked_run("systemctl", "enable", UNIT, *([PROXY_UNIT] if managed else []))
         committed = True
         print(f"Installed Telemt WEB {version} as {UNIT}")
         print(f"Admin: {env['NX_OPT_PUBLIC_URL']}")
@@ -494,23 +819,42 @@ def install(args, base, repo):
             listen = env["NX_OPT_LISTEN"]
             host = f"[{listen}]" if ":" in listen else listen
             print(f"Reverse proxy upstream: http://{host}:{env['NX_OPT_PORT']}")
+        if managed:
+            print(f"Telegram WEB: https://{env['NX_OPT_WEB_HOST']}/ (first profile: nx-first-web)")
     finally:
         if switching and not committed:
             print("Restoring the previous service configuration.", file=sys.stderr)
             try:
                 checked_run("systemctl", "stop", UNIT)
+                if managed and PROXY_UNIT_PATH.is_file():
+                    checked_run("systemctl", "stop", PROXY_UNIT)
+                    if proxy_backup is None:
+                        checked_run("systemctl", "disable", PROXY_UNIT)
+                    if old is None and not proxy_state_before:
+                        checked_run("systemctl", "clean", "--what=state", PROXY_UNIT)
+                if backup_unit is None and UNIT_PATH.is_file():
+                    checked_run("systemctl", "disable", UNIT)
                 switch_current(old)
                 if backup_unit is None:
                     UNIT_PATH.unlink(missing_ok=True)
                 else:
                     write_unit(backup_unit)
+                if managed:
+                    if proxy_backup is None:
+                        PROXY_UNIT_PATH.unlink(missing_ok=True)
+                    else:
+                        write_unit(proxy_backup, PROXY_UNIT_PATH)
                 checked_run("systemctl", "daemon-reload")
+                if managed and proxy_was_active:
+                    checked_run("systemctl", "start", PROXY_UNIT)
                 if was_active:
                     checked_run("systemctl", "start", UNIT)
             except (OSError, InstallError):
                 print("Automatic service restoration did not finish.", file=sys.stderr)
         if not committed and (not CURRENT.is_symlink() or CURRENT.resolve() != stage):
             shutil.rmtree(stage)
+        if not committed and created_decoy:
+            shutil.rmtree(INSTALL_DIR / PROXY_DECOY)
     if committed:
         # Keep one previous release. State and the operator's config live outside this directory.
         for path in INSTALL_DIR.glob("release-*"):
