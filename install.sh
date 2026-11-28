@@ -87,6 +87,7 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple, Optional
 from urllib.parse import urlsplit
 
 SLUG = "telemt-web"
@@ -127,6 +128,11 @@ OPTION_NAMES = {
     "acme_terms": "NX_OPT_ACME_TERMS",
 }
 PROXY_OPTIONS = {"telemt_public_ip"}
+PANEL_WIZARD_OPTIONS = {
+    "panel_telemt_public_ip": "telemt_public_ip",
+    "panel_telemt_api_url": "telemt_api_url",
+    "panel_telemt_auth": "telemt_auth",
+}
 GENERATED_PROXY_OPTIONS = {"telemt_web_upstream"}
 PRIVATE_ACME_OPTIONS = {"acme_directory"}
 GITHUB_OPTIONS = {
@@ -395,9 +401,10 @@ def read_options(config, options):
     if not isinstance(github, dict):
         raise InstallError("github_oauth must be an object")
     github = dict(github)
+    panel_answers = {}
     for option in options:
         key, sep, value = option.partition("=")
-        if not sep or key not in {*OPTION_NAMES, *PROXY_OPTIONS, *GITHUB_OPTIONS, *LOGIN_OPTIONS, "telemt_auth"}:
+        if not sep:
             raise InstallError("unknown or invalid installation option")
         if key == "github_user_id":
             if not re.fullmatch(r"[1-9][0-9]{0,18}", value) or int(value) > 9223372036854775807:
@@ -405,9 +412,18 @@ def read_options(config, options):
             github[GITHUB_OPTIONS[key]] = int(value)
         elif key in GITHUB_OPTIONS:
             github[GITHUB_OPTIONS[key]] = value
-        else:
+        elif key in PANEL_WIZARD_OPTIONS:
+            panel_answers[PANEL_WIZARD_OPTIONS[key]] = value
+        elif key in OPTION_NAMES or key in PROXY_OPTIONS or key in LOGIN_OPTIONS or key == "telemt_auth":
             config[key] = value
+        else:
+            raise InstallError("unknown or invalid installation option")
     config["github_oauth"] = github
+    if config.get("https") == "panel":
+        allowed = PROXY_OPTIONS if config.get("telemt_mode") == "new" else {"telemt_api_url", "telemt_auth"}
+        for key in allowed & panel_answers.keys():
+            if panel_answers[key]:
+                config[key] = panel_answers[key]
 
 
 def login_enabled(config, key, default):
@@ -722,7 +738,8 @@ def prepare_config(args, stage, old, was_active=False):
     read_options(config, args.opt)
     config.setdefault("https", "off")
     config.setdefault("telemt_api_url", DEFAULT_TELEMT_API)
-    config.setdefault("telemt_mode", old_config.get("telemt_mode", "existing") if old_config else "existing")
+    default_mode = "new" if config["https"] == "acme-http" else "existing"
+    config.setdefault("telemt_mode", old_config.get("telemt_mode", "existing") if old_config else default_mode)
     if config["telemt_mode"] not in ("existing", "new"):
         raise InstallError("telemt_mode must be existing or new")
     if old_config is not None:
@@ -741,16 +758,7 @@ def prepare_config(args, stage, old, was_active=False):
     elif PROXY_OPTIONS.intersection(config) or GENERATED_PROXY_OPTIONS.intersection(config):
         raise InstallError("managed Telemt settings require the new mode")
 
-    env = {}
-    for key, name in OPTION_NAMES.items():
-        if key not in config:
-            continue
-        value = config[key]
-        if key == "port" and type(value) is int:
-            value = str(value)
-        if not isinstance(value, str) or not value or any(ord(char) < 32 for char in value):
-            raise InstallError(f"invalid option: {key}")
-        env[name] = value
+    env = runtime_options(config)
     if managed:
         env["NX_OPT_TELEMT_WEB_UPSTREAM"] = config["telemt_web_upstream"]
     if config["https"] == "acme-http" and "acme_directory" in config:
@@ -771,7 +779,7 @@ def prepare_config(args, stage, old, was_active=False):
     env.update(configure_login(config, stage, cred_dir))
     token = config.get("telemt_auth")
     if not isinstance(token, str) or not token or any(ord(char) < 32 for char in token):
-        raise InstallError("telemt_auth must be the complete Authorization header")
+        raise InstallError("Telemt WEB needs the complete Authorization header in the Control API settings")
     (cred_dir / "telemt_auth").write_text(token + "\n", encoding="utf-8")
     (stage / "config.json").write_text(json.dumps(config), encoding="utf-8")
     (stage / "registration.json").write_text(json.dumps({key: env[key] for key in
@@ -782,6 +790,20 @@ def prepare_config(args, stage, old, was_active=False):
     checked_run(str(stage / BINARY), "check-config", env={
         **env, "CREDENTIALS_DIRECTORY": str(cred_dir)
     })
+    return env
+
+
+def runtime_options(config):
+    env = {}
+    for key, name in OPTION_NAMES.items():
+        if key not in config:
+            continue
+        value = config[key]
+        if key == "port" and type(value) is int:
+            value = str(value)
+        if not isinstance(value, str) or not value or any(ord(char) < 32 for char in value):
+            raise InstallError(f"invalid option: {key}")
+        env[name] = value
     return env
 
 
@@ -1049,13 +1071,100 @@ def uninstall(purge=False):
         print(f"Stopped managed {PROXY_UNIT}; its data and first profile were kept.")
 
 
+class UnitSnapshot(NamedTuple):
+    unit: str
+    path: Path
+    data: Optional[bytes]
+    active: bool
+    state: Path
+    had_state: bool
+
+
+def state_exists(path):
+    return os.path.lexists(path) or os.path.lexists(path.parent / "private" / path.name)
+
+
+def snapshot_unit(unit, path, state):
+    data = path.read_bytes() if path.is_file() else None
+    active = subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0
+    return UnitSnapshot(unit, path, data, active, state, state_exists(state))
+
+
+def verify_restored_release(release):
+    version = subprocess.check_output([str(release / BINARY), "version"], text=True).strip()
+    config = private_json(release / "config.json")
+    config.setdefault("https", "off")
+    config.setdefault("telemt_mode", "existing")
+    config["listen"], config["port"] = binding(config)
+    ready(runtime_options(config), version)
+
+
+def restore_unit_file(saved):
+    if saved.data is None:
+        saved.path.unlink(missing_ok=True)
+    else:
+        write_unit(saved.data, saved.path)
+
+
+def restore_install(old, units):
+    print("Restoring the previous service configuration.", file=sys.stderr)
+
+    def attempt(description, action, *args):
+        try:
+            action(*args)
+        except (OSError, InstallError, subprocess.SubprocessError, ValueError):
+            print(f"Rollback step failed: {description}.", file=sys.stderr)
+            return False
+        return True
+
+    # A failure stopping or cleaning the attempted release must not prevent
+    # restoring the old link, unit files or running services.
+    complete = True
+    for saved in units:
+        if not saved.path.is_file():
+            continue
+        complete &= attempt(f"stop {saved.unit}", checked_run, "systemctl", "stop", saved.unit)
+        if saved.data is None:
+            complete &= attempt(f"disable {saved.unit}", checked_run, "systemctl", "disable", saved.unit)
+        if not saved.had_state and state_exists(saved.state):
+            if attempt(f"verify {saved.unit} is stopped", require_stopped, saved.unit):
+                complete &= attempt(f"clean new state for {saved.unit}",
+                                    checked_run, "systemctl", "clean", "--what=state", saved.unit)
+            else:
+                complete = False
+
+    restored = True
+    if old is not None or complete:
+        restored = attempt("restore the previous release link", switch_current, old)
+    else:
+        # Keep the installation record so the operator can retry a purge
+        # if the first install could not clean its newly created state.
+        print("Kept the failed installation record for cleanup.", file=sys.stderr)
+    for saved in units:
+        restored &= attempt(f"restore the {saved.unit} file", restore_unit_file, saved)
+    restored &= attempt("reload systemd", checked_run, "systemctl", "daemon-reload")
+    if restored:
+        # Start the managed proxy before the addon that needs it. Restart
+        # also handles a service that never stopped during the rollback.
+        for saved in reversed(units):
+            if saved.active and saved.data is not None:
+                restored &= attempt(f"restart the earlier {saved.unit}",
+                                    checked_run, "systemctl", "restart", saved.unit)
+        if restored and old is not None and units[0].active:
+            restored = attempt("check the earlier release", verify_restored_release, old)
+            if restored:
+                print("The previous Telemt WEB release is running and healthy.", file=sys.stderr)
+
+    if not restored:
+        print("Automatic service restoration did not finish.", file=sys.stderr)
+    elif not complete:
+        print("Rollback restored the service files, with cleanup warnings above.", file=sys.stderr)
+
+
 def install(args, base, repo):
     old = CURRENT.resolve(strict=True) if CURRENT.is_symlink() else None
-    backup_unit = UNIT_PATH.read_bytes() if UNIT_PATH.is_file() else None
-    was_active = subprocess.run(["systemctl", "is-active", "--quiet", UNIT]).returncode == 0
-    proxy_backup = None
-    proxy_was_active = False
-    proxy_state_before = PROXY_STATE.exists() or PROXY_STATE.is_symlink() or (PROXY_STATE.parent / "private" / PROXY_STATE.name).exists()
+    addon_unit = snapshot_unit(UNIT, UNIT_PATH, STATE_PATH)
+    units = [addon_unit]
     managed = False
     created_decoy = False
     stage = Path(tempfile.mkdtemp(prefix="release-", dir=INSTALL_DIR))
@@ -1063,16 +1172,16 @@ def install(args, base, repo):
     committed = False
     try:
         stage_package(args, base, repo, stage)
-        env = prepare_config(args, stage, old, was_active)
+        env = prepare_config(args, stage, old, addon_unit.active)
         managed = env["NX_OPT_TELEMT_MODE"] == "new"
         version = subprocess.check_output([str(stage / BINARY), "version"], text=True).strip()
         if not TAG.fullmatch("v" + version) or (args.version and args.version != "v" + version):
             raise InstallError("binary version does not match the release tag")
         if managed:
-            if old is None and (PROXY_UNIT_PATH.exists() or PROXY_UNIT_PATH.is_symlink() or proxy_state_before):
+            proxy = snapshot_unit(PROXY_UNIT, PROXY_UNIT_PATH, PROXY_STATE)
+            if old is None and (os.path.lexists(proxy.path) or proxy.had_state):
                 raise InstallError("managed Telemt service or state already exists; use a clean host or restore its addon configuration")
-            proxy_backup = PROXY_UNIT_PATH.read_bytes() if PROXY_UNIT_PATH.is_file() else None
-            proxy_was_active = subprocess.run(["systemctl", "is-active", "--quiet", PROXY_UNIT]).returncode == 0
+            units.append(proxy)
             stage_telemt(stage, old, private_json(stage / "config.json"))
             created_decoy = install_decoy(stage)
         else:
@@ -1107,38 +1216,11 @@ def install(args, base, repo):
             print(f"Telegram WEB: https://{env['NX_OPT_WEB_HOST']}/ (first profile: nx-first-web)")
     finally:
         if switching and not committed:
-            print("Restoring the previous service configuration.", file=sys.stderr)
-            try:
-                checked_run("systemctl", "stop", UNIT)
-                if managed and PROXY_UNIT_PATH.is_file():
-                    checked_run("systemctl", "stop", PROXY_UNIT)
-                    if proxy_backup is None:
-                        checked_run("systemctl", "disable", PROXY_UNIT)
-                    if old is None and not proxy_state_before:
-                        checked_run("systemctl", "clean", "--what=state", PROXY_UNIT)
-                if backup_unit is None and UNIT_PATH.is_file():
-                    checked_run("systemctl", "disable", UNIT)
-                switch_current(old)
-                if backup_unit is None:
-                    UNIT_PATH.unlink(missing_ok=True)
-                else:
-                    write_unit(backup_unit)
-                if managed:
-                    if proxy_backup is None:
-                        PROXY_UNIT_PATH.unlink(missing_ok=True)
-                    else:
-                        write_unit(proxy_backup, PROXY_UNIT_PATH)
-                checked_run("systemctl", "daemon-reload")
-                if managed and proxy_was_active:
-                    checked_run("systemctl", "start", PROXY_UNIT)
-                if was_active:
-                    checked_run("systemctl", "start", UNIT)
-            except (OSError, InstallError):
-                print("Automatic service restoration did not finish.", file=sys.stderr)
+            restore_install(old, units)
         if not committed and (not CURRENT.is_symlink() or CURRENT.resolve() != stage):
             shutil.rmtree(stage)
-        if not committed and created_decoy:
-            shutil.rmtree(INSTALL_DIR / PROXY_DECOY)
+            if created_decoy:
+                shutil.rmtree(INSTALL_DIR / PROXY_DECOY)
     if committed:
         # Keep one previous release. State and the operator's config live outside this directory.
         for path in INSTALL_DIR.glob("release-*"):

@@ -123,7 +123,7 @@ func (a *application) githubStart(w http.ResponseWriter, r *http.Request) {
 	}
 	state, target, err := a.github.begin(time.Now(), previous)
 	if err != nil {
-		a.loginPage(w, http.StatusServiceUnavailable, "Не удалось начать вход через GitHub. Попробуй ещё раз чуть позже.")
+		a.loginPage(w, r, http.StatusServiceUnavailable, "githubStartFailed")
 		return
 	}
 	githubStateCookie(w, state, int(githubOAuthTTL.Seconds()))
@@ -138,33 +138,33 @@ func (a *application) githubCallback(w http.ResponseWriter, r *http.Request) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	cookie, cookieErr := r.Cookie(githubOAuthCookie)
 	if err != nil || cookieErr != nil || len(query["state"]) != 1 || !same(cookie.Value, query.Get("state")) {
-		a.loginPage(w, http.StatusBadRequest, "Не удалось подтвердить запрос входа. Начни вход через GitHub заново.")
+		a.loginPage(w, r, http.StatusBadRequest, "githubInvalidRequest")
 		return
 	}
 	githubStateCookie(w, "", -1)
 	verifier, ok := a.github.consume(time.Now(), cookie.Value)
 	if !ok {
-		a.loginPage(w, http.StatusBadRequest, "Запрос входа истёк. Начни вход через GitHub заново.")
+		a.loginPage(w, r, http.StatusBadRequest, "githubExpired")
 		return
 	}
 	if query.Get("error") != "" {
-		a.loginPage(w, http.StatusUnauthorized, "Вход через GitHub не завершён. Попробуй ещё раз.")
+		a.loginPage(w, r, http.StatusUnauthorized, "githubIncomplete")
 		return
 	}
 	code := query.Get("code")
 	if len(query["code"]) != 1 || code == "" || len(code) > 1024 {
-		a.loginPage(w, http.StatusBadRequest, "GitHub не передал код входа. Попробуй ещё раз.")
+		a.loginPage(w, r, http.StatusBadRequest, "githubMissingCode")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	id, err := a.github.identity(ctx, code, verifier)
 	if err != nil {
-		a.loginPage(w, http.StatusBadGateway, "Не удалось проверить учётную запись GitHub. Попробуй ещё раз.")
+		a.loginPage(w, r, http.StatusBadGateway, "githubCheckFailed")
 		return
 	}
 	if id != a.github.allowedUserID {
-		a.loginPage(w, http.StatusForbidden, "Доступ разрешён только для привязанной учётной записи GitHub.")
+		a.loginPage(w, r, http.StatusForbidden, "githubForbidden")
 		return
 	}
 	a.signIn(w, r)

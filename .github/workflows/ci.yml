@@ -1,0 +1,50 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Test and vet Go code
+        run: |
+          go test -race ./...
+          go vet ./...
+
+      - name: Check installer and build scripts
+        run: |
+          sh -n install.sh
+          sh -n build-release.sh
+          python3 -B -m unittest discover -s tests -p test_installer.py -v
+
+      - name: Check NX manifest
+        run: |
+          go run github.com/nx-panel/addon-kit/cmd/nx-addon check nx-addon.json
+          signature=$(python3 -c 'import json; print(json.load(open("nx-addon.json")).get("signature") or "")')
+          if [[ -n "$signature" ]]; then
+            public_key=$(sed -n 's/^RELEASE_PUBLIC_KEY = "\([^"]*\)"$/\1/p' install.sh)
+            signer=$(go run github.com/nx-panel/addon-kit/cmd/nx-addon verify -pub "$public_key" nx-addon.json)
+            printf '%s\n' "$signer"
+            test "$signer" = 'signed by: developer'
+          fi
+
+      - name: Build and verify Linux release candidates
+        run: |
+          release_dir=$(./build-release.sh)
+          python3 .github/scripts/check-release.py "$release_dir"
+          (cd "$release_dir" && sha256sum --strict --check SHA256SUMS)

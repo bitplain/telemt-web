@@ -44,6 +44,8 @@ type session struct {
 }
 
 type view struct {
+	Language      string
+	LanguagePath  string
 	WebHost       string
 	TimeZone      string
 	CSRF          string
@@ -148,7 +150,7 @@ func serve(config runtimeConfig) error {
 		Healthy: func() error {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			return app.telemt.checkHealth(ctx)
+			return config.checkHealth(ctx)
 		},
 		// The kit's setup logs may include a one-time claim code.
 		Logf: func(string, ...any) {},
@@ -245,13 +247,14 @@ func setSessionCookie(w http.ResponseWriter, value string, ttl time.Duration) {
 }
 
 func (a *application) render(w http.ResponseWriter, status int, page string, data view) {
+	w.Header().Set("Content-Language", data.Language)
 	if a.telemt != nil {
 		data.WebHost = a.telemt.webHost
 	}
 	var content bytes.Buffer
 	if err := a.pages.ExecuteTemplate(&content, page, data); err != nil {
 		log.Print("could not render the admin interface")
-		http.Error(w, "Ошибка страницы", http.StatusInternalServerError)
+		http.Error(w, uiMessages["pageError"].localized(data.Language), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -259,8 +262,11 @@ func (a *application) render(w http.ResponseWriter, status int, page string, dat
 	_, _ = content.WriteTo(w)
 }
 
-func (a *application) loginPage(w http.ResponseWriter, status int, message string) {
-	data := view{Error: message, GitHubLogin: a.github != nil, PasswordLogin: a.password != nil}
+func (a *application) loginPage(w http.ResponseWriter, r *http.Request, status int, message string) {
+	data := view{
+		Language: requestLanguage(r), LanguagePath: "/login", Error: message,
+		GitHubLogin: a.github != nil, PasswordLogin: a.password != nil,
+	}
 	if data.PasswordLogin {
 		data.CSRF = auth.RandomToken()
 		setLoginCSRFCookie(w, data.CSRF, int(loginCSRFTTL.Seconds()))
@@ -282,7 +288,7 @@ func (a *application) signIn(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(a.sessions) >= 64 {
 		a.mu.Unlock()
-		a.loginPage(w, http.StatusTooManyRequests, "Слишком много активных сеансов.")
+		a.loginPage(w, r, http.StatusTooManyRequests, "sessionLimit")
 		return
 	}
 	a.sessions[auth.HashToken(token)] = session{csrf: auth.RandomToken(), expires: now.Add(sessionTTL)}
@@ -327,13 +333,17 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) (session, b
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if r.ParseForm() != nil || !same(value.csrf, r.PostForm.Get("csrf")) {
-		http.Error(w, "Обновите страницу и попробуйте снова.", http.StatusForbidden)
+		language := requestLanguage(r)
+		w.Header().Set("Content-Language", language)
+		http.Error(w, uiMessages["refreshPage"].localized(language), http.StatusForbidden)
 		return session{}, false
 	}
 	return value, true
 }
 
 func (a *application) adminPage(w http.ResponseWriter, r *http.Request, value session, status int, data view) {
+	data.Language = requestLanguage(r)
+	data.LanguagePath = "/"
 	data.CSRF = value.csrf
 	data.TimeZone = a.timeZone.String()
 	now := time.Now().In(a.timeZone)
@@ -343,7 +353,7 @@ func (a *application) adminPage(w http.ResponseWriter, r *http.Request, value se
 	defer cancel()
 	rows, err := a.telemt.List(ctx)
 	if err != nil {
-		data.Error = "Telemt временно недоступен. Обновите страницу."
+		data.Error = "telemtUnavailable"
 		status = http.StatusServiceUnavailable
 	}
 	data.Rows = rows
@@ -351,6 +361,9 @@ func (a *application) adminPage(w http.ResponseWriter, r *http.Request, value se
 }
 
 func (a *application) home(w http.ResponseWriter, r *http.Request) {
+	if setLanguagePreference(w, r, "/") {
+		return
+	}
 	if value, ok := a.sessionFor(r); ok {
 		a.adminPage(w, r, value, http.StatusOK, view{})
 		return
@@ -451,7 +464,7 @@ func (a *application) issue(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.PostForm.Get("name"))
 	if !shortName.MatchString(name) {
-		a.adminPage(w, r, value, http.StatusBadRequest, view{Error: "Введите имя до 32 символов. Допустимы строчные латинские буквы, цифры и дефис."})
+		a.adminPage(w, r, value, http.StatusBadRequest, view{Error: "invalidProfileName"})
 		return
 	}
 	name = "nx-" + name
@@ -460,7 +473,7 @@ func (a *application) issue(w http.ResponseWriter, r *http.Request) {
 	link, err := a.telemt.Issue(ctx, name)
 	if err != nil {
 		log.Printf("Telemt issuance: %v", err)
-		a.adminPage(w, r, value, http.StatusConflict, view{Error: "Ссылка не выдана. Проверьте имя профиля и его состояние в списке."})
+		a.adminPage(w, r, value, http.StatusConflict, view{Error: "issueFailed"})
 		return
 	}
 	a.linkPage(w, r, value, http.StatusCreated, name, link)
@@ -473,14 +486,14 @@ func (a *application) disable(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.PostForm.Get("name"))
 	if !managedNamePattern.MatchString(name) {
-		a.adminPage(w, r, value, http.StatusForbidden, view{Error: "Этот профиль защищён от изменений через аддон."})
+		a.adminPage(w, r, value, http.StatusForbidden, view{Error: "profileProtected"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := a.telemt.Disable(ctx, name); err != nil {
 		log.Printf("Telemt disable: %v", err)
-		a.adminPage(w, r, value, http.StatusConflict, view{Error: "Не удалось подтвердить отключение доступа. Проверьте статус профиля."})
+		a.adminPage(w, r, value, http.StatusConflict, view{Error: "disableFailed"})
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -497,7 +510,7 @@ func (a *application) existingLink(w http.ResponseWriter, r *http.Request) {
 	link, err := a.telemt.ProfileLink(ctx, name)
 	if err != nil {
 		log.Printf("Telemt profile link: %v", err)
-		a.adminPage(w, r, value, http.StatusConflict, view{Error: "Не удалось прочитать ссылку. Проверьте статус профиля."})
+		a.adminPage(w, r, value, http.StatusConflict, view{Error: "readLinkFailed"})
 		return
 	}
 	a.linkPage(w, r, value, http.StatusOK, name, link)
@@ -508,7 +521,7 @@ func (a *application) linkPage(w http.ResponseWriter, r *http.Request, value ses
 	png, err := qrcode.Encode(link, qrcode.Medium, 256)
 	if err != nil {
 		log.Print("Could not encode a Telegram WEB QR code")
-		data.Error = "Не удалось построить QR-код. Ссылку можно скопировать."
+		data.Error = "qrFailed"
 	} else {
 		data.QRCode = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
 	}

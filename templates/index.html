@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{.Language}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Профили доступа · Telemt WEB</title>
+  <title>{{.T "profilesTitle"}} · Telemt WEB</title>
   {{template "styles" .}}
   <script src="/static/admin.js" defer></script>
 </head>
@@ -15,25 +15,28 @@
         <p class="mark">Telemt <span>WEB</span></p>
         <p class="host">{{.WebHost}}</p>
       </div>
-      <form method="post" action="/logout">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button class="quiet" type="submit">Выйти</button>
-      </form>
+      <div class="topbar-actions">
+        {{template "language" .}}
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <button class="quiet" type="submit">{{.T "signOut"}}</button>
+        </form>
+      </div>
     </div>
   </header>
 
   <main class="dashboard">
-    <h1>Профили доступа</h1>
-    {{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}
+    <h1>{{.T "profilesTitle"}}</h1>
+    {{if .Error}}<p class="notice error" role="alert">{{.T .Error}}</p>{{end}}
 
     <section class="issue panel" aria-labelledby="issue-heading">
-      <h2 id="issue-heading">Новый профиль</h2>
+      <h2 id="issue-heading">{{.T "newProfile"}}</h2>
       <form action="/issue" method="post">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <label for="name">Имя профиля</label>
+        <label for="name">{{.T "profileName"}}</label>
         <div class="action-row">
           <input id="name" name="name" type="text" placeholder="phone" autocapitalize="off" autocomplete="off" spellcheck="false" required>
-          <button class="primary" type="submit">Выдать WEB-ссылку</button>
+          <button class="primary" type="submit">{{.T "issueLink"}}</button>
         </div>
       </form>
     </section>
@@ -41,22 +44,22 @@
     {{if .IssuedLink}}
     <section class="issued panel{{if .QRCode}} has-qr{{end}}" aria-labelledby="issued-heading">
       <div class="issued-main">
-        <h2 id="issued-heading">Ссылка для <span class="profile-name">{{.IssuedName}}</span></h2>
-        <label for="issued-link">WEB-ссылка</label>
+        <h2 id="issued-heading">{{.T "linkFor"}} <span class="profile-name">{{.IssuedName}}</span></h2>
+        <label for="issued-link">{{.T "webLink"}}</label>
         <div class="action-row">
           <input id="issued-link" type="text" readonly value="{{.IssuedLink}}" spellcheck="false" autocomplete="off">
-          <button class="secondary" id="copy-link" type="button" hidden>Скопировать</button>
+          <button class="secondary" id="copy-link" type="button" hidden>{{.T "copy"}}</button>
         </div>
         <div class="issued-controls">
-          <a class="primary" href="{{.IssuedLink}}" rel="noreferrer">Открыть в Telegram</a>
+          <a class="primary" href="{{.IssuedLink}}" rel="noreferrer">{{.T "openTelegram"}}</a>
           <span class="feedback" id="copy-status" role="status"></span>
         </div>
-        <p class="link-note">Ссылка и QR-код дают доступ к прокси.</p>
+        <p class="link-note">{{.T "linkAccess"}}</p>
       </div>
       {{if .QRCode}}
       <figure class="link-qr">
-        <img id="link-qr" src="{{.QRCode}}" width="256" height="256" alt="QR-код для профиля {{.IssuedName}}">
-        <figcaption>Отсканируй камерой телефона</figcaption>
+        <img id="link-qr" src="{{.QRCode}}" width="256" height="256" alt="{{.T "qrFor" .IssuedName}}">
+        <figcaption>{{.T "scanQR"}}</figcaption>
       </figure>
       {{end}}
     </section>
@@ -65,18 +68,18 @@
     <section class="profiles panel" aria-labelledby="profiles-heading">
       <div class="profiles-toolbar">
         <div class="metrics-heading">
-          <h2 id="profiles-heading">Трафик и сеансы</h2>
-          {{if .Rows}}<p id="stats-status" hidden>Получаем данные о подключениях…</p>{{end}}
+          <h2 id="profiles-heading">{{.T "trafficAndSessions"}}</h2>
+          {{if .Rows}}<p id="stats-status" hidden>{{.T "loadingSessions"}}</p>{{end}}
         </div>
         {{if .Rows}}
-        <div id="stats-periods" class="stats-periods" role="group" aria-label="Период трафика по времени {{.TimeZone}}" data-time-zone="{{.TimeZone}}" hidden>
+        <div id="stats-periods" class="stats-periods" role="group" aria-label="{{.T "trafficPeriod" .TimeZone}}" data-time-zone="{{.TimeZone}}" hidden>
           <div>
-            <label for="stats-day">День · {{.TimeZone}}</label>
-            <input id="stats-day" type="date" value="{{.Today}}" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="ГГГГ-ММ-ДД">
+            <label for="stats-day">{{.T "day"}} · {{.TimeZone}}</label>
+            <input id="stats-day" type="date" value="{{.Today}}" pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="{{.T "dateFormat"}}">
           </div>
           <div>
-            <label for="stats-month">Месяц · {{.TimeZone}}</label>
-            <input id="stats-month" type="month" value="{{.ThisMonth}}" pattern="[0-9]{4}-[0-9]{2}" placeholder="ГГГГ-ММ">
+            <label for="stats-month">{{.T "month"}} · {{.TimeZone}}</label>
+            <input id="stats-month" type="month" value="{{.ThisMonth}}" pattern="[0-9]{4}-[0-9]{2}" placeholder="{{.T "monthFormat"}}">
           </div>
         </div>
         {{end}}
@@ -87,12 +90,12 @@
         <table class="profile-table" role="table" aria-labelledby="profiles-heading">
           <thead role="rowgroup">
             <tr role="row">
-              <th scope="col" role="columnheader">Профиль</th>
-              <th scope="col" role="columnheader">Подключение</th>
-              <th scope="col" role="columnheader" class="number-cell">Всего</th>
-              <th scope="col" role="columnheader" class="number-cell">За день</th>
-              <th scope="col" role="columnheader" class="number-cell">За месяц</th>
-              <th scope="col" role="columnheader" class="action-cell">Действия</th>
+              <th scope="col" role="columnheader">{{.T "profile"}}</th>
+              <th scope="col" role="columnheader">{{.T "connection"}}</th>
+              <th scope="col" role="columnheader" class="number-cell">{{.T "total"}}</th>
+              <th scope="col" role="columnheader" class="number-cell">{{.T "daily"}}</th>
+              <th scope="col" role="columnheader" class="number-cell">{{.T "monthly"}}</th>
+              <th scope="col" role="columnheader" class="action-cell">{{.T "actions"}}</th>
             </tr>
           </thead>
           <tbody role="rowgroup">
@@ -101,23 +104,23 @@
               <th scope="row" class="identity-cell" role="rowheader">
                 <span class="profile-identity">
                   <span class="profile-name">{{.Name}}</span>
-                  {{if .Enabled}}<span class="state enabled">Включён</span>{{else}}<span class="state disabled">Отключён</span>{{end}}
+                  {{if .Enabled}}<span class="state enabled">{{$.T "enabled"}}</span>{{else}}<span class="state disabled">{{$.T "disabled"}}</span>{{end}}
                 </span>
               </th>
               <td class="session-cell" role="cell">
-                <span class="cell-label" aria-hidden="true">Подключение</span>
+                <span class="cell-label" aria-hidden="true">{{$.T "connection"}}</span>
                 <span class="session-count" data-sessions>—</span>
               </td>
               <td class="number-cell" role="cell">
-                <span class="cell-label" aria-hidden="true">Всего</span>
+                <span class="cell-label" aria-hidden="true">{{$.T "total"}}</span>
                 <span data-traffic="total">—</span>
               </td>
               <td class="number-cell" role="cell">
-                <span class="cell-label" aria-hidden="true">За день</span>
+                <span class="cell-label" aria-hidden="true">{{$.T "daily"}}</span>
                 <span data-traffic="day">—</span>
               </td>
               <td class="number-cell" role="cell">
-                <span class="cell-label" aria-hidden="true">За месяц</span>
+                <span class="cell-label" aria-hidden="true">{{$.T "monthly"}}</span>
                 <span data-traffic="month">—</span>
               </td>
               <td class="action-cell" role="cell">
@@ -126,16 +129,16 @@
                   <form action="/existing-link" method="post">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <input type="hidden" name="name" value="{{.Name}}">
-                    <button class="secondary" type="submit" aria-label="Показать ссылку и QR-код для {{.Name}}">Ссылка и QR</button>
+                    <button class="secondary" type="submit" aria-label="{{$.T "showLinkAndQR" .Name}}">{{$.T "linkAndQR"}}</button>
                   </form>
                   {{end}}
                   {{if and .Managed .Enabled}}
                   <form action="/disable" method="post" data-disable-profile="{{.Name}}">
                     <input type="hidden" name="csrf" value="{{$.CSRF}}">
                     <input type="hidden" name="name" value="{{.Name}}">
-                    <button class="destructive" type="submit">Отключить</button>
+                    <button class="destructive" type="submit">{{$.T "disable"}}</button>
                   </form>
-                  {{else if and (not .Managed) (not .ExistingLink)}}<span class="protected">Защищён</span>{{end}}
+                  {{else if and (not .Managed) (not .ExistingLink)}}<span class="protected">{{$.T "protected"}}</span>{{end}}
                 </div>
               </td>
             </tr>
@@ -145,7 +148,7 @@
       </div>
       <p id="stats-history" class="stats-history" hidden></p>
       {{else}}
-      <p class="empty">Профилей пока нет.</p>
+      <p class="empty">{{.T "noProfiles"}}</p>
       {{end}}
     </section>
   </main>

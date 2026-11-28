@@ -17,20 +17,41 @@
     "options": [
       {
         "choices": [
+          "acme-http",
+          "panel",
+          "off"
+        ],
+        "default": "acme-http",
+        "help": {
+          "en": "acme-http installs a new Telemt with automatic HTTPS. off connects to an existing Telemt behind your HTTPS reverse proxy. panel uses an NX certificate and lets you choose either setup.",
+          "ru": "acme-http установит новый Telemt с автоматическим HTTPS. off подключит готовый Telemt за вашим HTTPS-прокси. panel использует сертификат NX и позволяет выбрать любой из двух режимов."
+        },
+        "key": "https",
+        "label": {
+          "en": "HTTPS certificate",
+          "ru": "Сертификат HTTPS"
+        },
+        "type": "choice"
+      },
+      {
+        "choices": [
           "existing",
           "new"
         ],
         "default": "new",
         "help": {
-          "en": "existing: connect to a working Telemt server. new: install Telemt and its HTTPS WEB endpoint on a clean host.",
-          "ru": "existing — подключить готовый Telemt. new — установить новый Telemt и поднять WEB-прокси по HTTPS на чистом сервере."
+          "en": "new installs Telemt and needs a certificate covering both hostnames. existing connects to a working Telemt and needs its Control API Authorization header.",
+          "ru": "new установит Telemt и требует сертификат на оба домена. existing подключит готовый Telemt и требует заголовок Authorization для его Control API."
         },
         "key": "telemt_mode",
         "label": {
           "en": "Telemt setup mode",
           "ru": "Режим установки Telemt"
         },
-        "type": "choice"
+        "type": "choice",
+        "when": {
+          "https": "panel"
+        }
       },
       {
         "default": 8090,
@@ -44,24 +65,6 @@
           "ru": "Порт аддона"
         },
         "type": "port"
-      },
-      {
-        "choices": [
-          "acme-http",
-          "panel",
-          "off"
-        ],
-        "default": "acme-http",
-        "help": {
-          "en": "For a new Telemt use acme-http to issue HTTPS automatically on ports 80 and 443, or panel with a certificate covering both domains. For an existing server choose panel or off.",
-          "ru": "Для нового Telemt acme-http сам выпускает HTTPS на портах 80 и 443. Режим panel использует сертификат NX на оба домена. Для готового Telemt выберите panel или off."
-        },
-        "key": "https",
-        "label": {
-          "en": "HTTPS certificate",
-          "ru": "Сертификат HTTPS"
-        },
-        "type": "choice"
       },
       {
         "default": false,
@@ -128,7 +131,22 @@
         },
         "type": "string",
         "when": {
-          "telemt_mode": "new"
+          "https": "acme-http"
+        }
+      },
+      {
+        "help": {
+          "en": "Only for new Telemt. Leave empty to use the single A record of the WEB hostname, or enter the exact public IPv4 for NAT.",
+          "ru": "Для нового Telemt. Оставьте пустым, чтобы использовать единственную A-запись WEB-домена, или укажите точный публичный IPv4 при NAT."
+        },
+        "key": "panel_telemt_public_ip",
+        "label": {
+          "en": "Public IPv4 of the proxy",
+          "ru": "Публичный IPv4 WEB-прокси"
+        },
+        "type": "string",
+        "when": {
+          "https": "panel"
         }
       },
       {
@@ -144,7 +162,22 @@
         },
         "type": "url",
         "when": {
-          "telemt_mode": "existing"
+          "https": "off"
+        }
+      },
+      {
+        "help": {
+          "en": "Only for existing Telemt. Leave empty to use http://127.0.0.1:9091.",
+          "ru": "Для готового Telemt. Если оставить пустым, используется http://127.0.0.1:9091."
+        },
+        "key": "panel_telemt_api_url",
+        "label": {
+          "en": "Telemt Control API",
+          "ru": "Адрес Telemt Control API"
+        },
+        "type": "url",
+        "when": {
+          "https": "panel"
         }
       },
       {
@@ -160,7 +193,22 @@
         "required": true,
         "type": "secret",
         "when": {
-          "telemt_mode": "existing"
+          "https": "off"
+        }
+      },
+      {
+        "help": {
+          "en": "Required for existing Telemt. Enter the complete Authorization header. Leave empty for a new Telemt.",
+          "ru": "Обязательно для готового Telemt. Укажите полный заголовок Authorization. Для нового Telemt оставьте пустым."
+        },
+        "key": "panel_telemt_auth",
+        "label": {
+          "en": "Telemt Authorization header",
+          "ru": "Заголовок Authorization для Telemt"
+        },
+        "type": "secret",
+        "when": {
+          "https": "panel"
         }
       },
       {
@@ -273,9 +321,9 @@
     }
   ],
   "setup": "/nx/setup",
-  "signature": "tZxHkJu+nG7M0nGwL9MHdIlP3AGGKTb/cbVICEdcG2f8qaD4elr0cp3YQvuwSd9A5pmt5ePb0ANqHYHycUyoDA==",
+  "signature": "n/3aasmRpCCqM+tORe0A4xzvewdUeQ8h+KEcPSErocmnAMDtQpmrCh/0FJcw66evqqfq1N7eyLy/G1uqBKubBg==",
   "slug": "telemt-web",
   "ui": "/",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "webhook": "/nx/events"
 }

@@ -24,13 +24,15 @@ Once the release has been published and reviewed, open **Services → Addons →
 
 For a new installation, the wizard offers username and password sign-in. Keep the username `admin` or choose your own, then enter a password in the NX wizard. The password must be at least 10 characters and no more than 72 bytes. The installed configuration stores a bcrypt hash of the password.
 
+The admin interface opens in English by default. Use **Русский** on the sign-in screen or in the admin interface to switch languages. Your browser keeps the choice across sign-in and refreshes.
+
 You can enable GitHub sign-in on its own or alongside password sign-in. In your GitHub OAuth App, set **Homepage URL** to the admin address. For **Authorization callback URL**, append `/auth/github/callback` to that address. Enter the Client ID, Client Secret, and numeric ID of the authorized account. A regular update preserves the selected sign-in methods, including GitHub-only sign-in on existing installations. [Configure a GitHub OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app)
 
 ### Install a new Telemt server
 
-Select a clean Linux server and set the Telemt mode to `new`. Enter the admin domain and a separate WEB proxy domain. Both A records must point to the selected server. For automatic HTTPS, keep `acme-http` and accept the certificate issuer’s terms. The server needs inbound TCP 80 and 443 and the selected admin port, TCP 8090 by default. If the WEB domain has multiple A records or the server is behind NAT, enter its exact public IPv4 address in the wizard.
+Select a clean Linux server. For automatic HTTPS, choose `acme-http` and accept the certificate issuer’s terms. This choice installs a new Telemt. For an NX certificate, choose `panel` and then `new`. Enter the admin domain and a separate WEB proxy domain. Both A records must point to the selected server. The server needs inbound TCP 443 and the selected admin port, TCP 8090 by default. ACME also needs TCP 80. If the WEB domain has multiple A records or the server is behind NAT, enter its exact public IPv4 address in the wizard.
 
-Each signed archive includes an unmodified Telemt 3.5.17 build from the upstream project. The installer starts it as a separate service and creates a WEB vhost, a local Control API, and the first profile, `nx-first-web`. The addon obtains and renews TLS certificates for both domains. After registration, open the addon and click **Ссылка и QR** next to `nx-first-web`.
+Each signed archive includes an unmodified Telemt 3.5.17 build from the upstream project. The installer starts it as a separate service and creates a WEB vhost, a local Control API, and the first profile, `nx-first-web`. The addon obtains and renews TLS certificates for both domains. After registration, open the addon and click **Link and QR** next to `nx-first-web`. NX's periodic health check tests the writable Control API and the local managed WEB endpoint.
 
 For SSH installation with **The panel brings them**, NX downloads and verifies the release and uploads it to the server. The target server needs no access to GitHub in this mode. It still needs access to Telegram, ACME for automatic certificates, and system repositories for any missing dependencies. If NX already has a certificate covering both domains, you can choose `panel` mode instead of ACME.
 
@@ -38,11 +40,11 @@ For SSH installation with **The panel brings them**, NX downloads and verifies t
 
 ### Connect an existing Telemt server
 
-Select `existing` mode. You need a working WEB vhost without a `base_path`, public TCP 443, and a loopback Control API with `read_only = false`. Set `secure = true` in `[general.modes]` to issue DD links. The tested Telemt version is 3.5.17.
+Choose `off` if your HTTPS reverse proxy serves the admin interface. For an NX certificate, choose `panel` and then `existing`. Enter the existing Telemt Control API address and complete Authorization header. You need a working WEB vhost without a `base_path`, public TCP 443, and a loopback Control API with `read_only = false`. Set `secure = true` in `[general.modes]` to issue DD links. The tested Telemt version is 3.5.17. In this mode NX's health check covers the Control API.
 
 | Wizard field | Example or value |
 | --- | --- |
-| HTTPS certificate | `acme-http` for automatic HTTPS with a new Telemt server. `panel` for a certificate from NX |
+| HTTPS certificate | `acme-http` installs a new Telemt. `off` connects to an existing Telemt behind your HTTPS proxy. `panel` uses an NX certificate and lets you choose either mode |
 | Addon port | An available TCP port between 1024 and 65535. Defaults to `8090` |
 | Public admin address | `https://telemt-admin.example.com:8090`. In `panel` mode, the port in the URL matches the selected port |
 | Telegram WEB domain | `telegram-proxy.example.com` |
@@ -89,7 +91,7 @@ Register a custom addon under **Services → Addons** and enter its HTTPS addres
 
 To apply changes to a manual configuration, pass `--config /etc/nx-addon-telemt-web/config.json` to the installer. For a separate binary archive, pass `--binary-file FILE --sha256 HASH` with a trusted checksum. An installation from the bundle reuses saved settings. Updates through the NX wizard preserve history and registration. The installer checks service health and restores the previous release if the check fails.
 
-The installer, when downloaded separately, fetches the latest release from GitHub. When NX does not supply a checksum, the installer verifies `SHA256SUMS.sig` against Bitplain’s public key before using the archive’s SHA-256 checksum, including when the package files are local. Use the installer and archive from the same release. To pin this release, add `--version v0.5.3`.
+The installer, when downloaded separately, fetches the latest release from GitHub. When NX does not supply a checksum, the installer verifies `SHA256SUMS.sig` against Bitplain’s public key before using the archive’s SHA-256 checksum, including when the package files are local. Use the installer and archive from the same release. If you kept an earlier installer, download the current one before updating. To pin this release, add `--version v0.5.4`.
 
 History and registration files are in `/var/lib/nx-addon-telemt-web`. The command `sudo sh ./install.sh --uninstall` stops and removes the service while preserving settings and history. Use `sudo journalctl -u nx-addon-telemt-web.service` for diagnostics.
 
@@ -105,6 +107,8 @@ To remove addon data as well, pass `--uninstall --purge` or select **Delete its 
 The v0.5.2 checks ran on Ubuntu 24.04 ARM64 and Ubuntu 24.04 amd64 under QEMU. They used the signed installer and a test ACME CA. The ARM64 test covered the upgrade from v0.5.1. The clean amd64 test covered HTTPS, password sign-in, the first QR code, and a real Telegram response through the proxy. Both runs checked read-only detection, data retention on uninstall, and preservation of an independent Telemt service on purge.
 
 For v0.5.3, an Ubuntu 24.04 ARM64 VM with GitHub access blocked verified a fresh install from the uploaded archive and an upgrade from v0.5.2. QR codes matched the WEB links, Telegram returned a live protocol response, and the upgrade preserved the links and traffic history. A regular uninstall kept the saved data. Purge removed the managed Telemt instance and kept the original manual configuration. In stock NX 0.2.1, the manual registration and **Open** button were tested. Automatic SSH actions require a trusted catalogue listing.
+
+For v0.5.4, clean Ubuntu 24.04 ARM64 VMs verified installation from the uploaded archive using the `acme-http` wizard answers, test ACME certificates, QR codes, and live Telegram responses. With only the local WEB listener blocked, the addon's health endpoint returned HTTP 503 while the Control API remained writable. Health returned HTTP 200 after recovery. A deliberate service startup failure during an upgrade rolled back to a working v0.5.3. The subsequent successful upgrade kept the original links, settings and traffic history.
 
 ## Build and publish
 

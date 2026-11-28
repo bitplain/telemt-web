@@ -28,7 +28,7 @@ func TestOpeningAddonStartsGitHub(t *testing.T) {
 		t.Fatal("unexpected entry redirect")
 	}
 	response = httptest.NewRecorder()
-	app.loginPage(response, http.StatusOK, "")
+	loginTestHandler(app).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/login", nil))
 	page := response.Body.String()
 	if !strings.Contains(page, `href="/auth/github"`) || strings.Contains(page, `type="password"`) {
 		t.Fatal("login screen must only offer GitHub")

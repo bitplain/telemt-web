@@ -1,36 +1,39 @@
 <!doctype html>
-<html lang="ru">
+<html lang="{{.Language}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Вход · Telemt WEB</title>
+  <title>{{.T "signIn"}} · Telemt WEB</title>
   {{template "styles" .}}
 </head>
 <body class="login-page">
   <main class="login panel">
-    <header class="login-heading brand">
-      <p class="mark">Telemt <span>WEB</span></p>
-      {{if .WebHost}}<p class="host">{{.WebHost}}</p>{{end}}
+    <header class="login-heading">
+      <div class="brand">
+        <p class="mark">Telemt <span>WEB</span></p>
+        {{if .WebHost}}<p class="host">{{.WebHost}}</p>{{end}}
+      </div>
+      {{template "language" .}}
     </header>
     <section class="login-form" aria-labelledby="login-title">
-      <h1 id="login-title">Вход</h1>
-      {{if .Error}}<p class="notice error" role="alert">{{.Error}}</p>{{end}}
+      <h1 id="login-title">{{.T "signIn"}}</h1>
+      {{if .Error}}<p class="notice error" role="alert">{{.T .Error}}</p>{{end}}
       {{if .PasswordLogin}}
       <form class="password-login" method="post" action="/login">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <div>
-          <label for="login-username">Логин</label>
+          <label for="login-username">{{.T "username"}}</label>
           <input id="login-username" name="username" autocomplete="username" maxlength="64" required>
         </div>
         <div>
-          <label for="login-password">Пароль</label>
+          <label for="login-password">{{.T "password"}}</label>
           <input id="login-password" name="password" type="password" autocomplete="current-password" required>
         </div>
-        <button type="submit" class="primary">Войти</button>
+        <button type="submit" class="primary">{{.T "signInButton"}}</button>
       </form>
       {{end}}
-      {{if .GitHubLogin}}<a class="primary github-login" href="/auth/github">Войти через GitHub</a>{{end}}
+      {{if .GitHubLogin}}<a class="primary github-login" href="/auth/github">{{.T "signInGitHub"}}</a>{{end}}
     </section>
   </main>
 </body>

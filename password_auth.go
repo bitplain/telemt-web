@@ -103,8 +103,11 @@ func setLoginCSRFCookie(w http.ResponseWriter, token string, maxAge int) {
 }
 
 func (a *application) mountLogin(mux *http.ServeMux) {
-	mux.HandleFunc("GET /login", func(w http.ResponseWriter, _ *http.Request) {
-		a.loginPage(w, http.StatusOK, "")
+	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		if setLanguagePreference(w, r, "/login") {
+			return
+		}
+		a.loginPage(w, r, http.StatusOK, "")
 	})
 	if a.password != nil {
 		mux.HandleFunc("POST /login", a.passwordSignIn)
@@ -124,7 +127,7 @@ func (a *application) passwordSignIn(w http.ResponseWriter, r *http.Request) {
 	cookie, err := r.Cookie(loginCSRFCookie)
 	if r.ParseForm() != nil || err != nil || len(r.PostForm["csrf"]) != 1 ||
 		!same(cookie.Value, r.PostForm.Get("csrf")) {
-		a.loginPage(w, http.StatusForbidden, "Обновите страницу и попробуйте снова.")
+		a.loginPage(w, r, http.StatusForbidden, "refreshPage")
 		return
 	}
 	// The socket address is authoritative. Never trust client-supplied
@@ -138,13 +141,13 @@ func (a *application) passwordSignIn(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-a.password.checks }()
 	default:
 		w.Header().Set("Retry-After", "1")
-		a.loginPage(w, http.StatusTooManyRequests, "Слишком много попыток входа. Попробуйте чуть позже.")
+		a.loginPage(w, r, http.StatusTooManyRequests, "loginRateLimit")
 		return
 	}
 	done, ok := a.password.failures.Try(client)
 	if !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(loginFailureTTL.Seconds())))
-		a.loginPage(w, http.StatusTooManyRequests, "Слишком много попыток входа. Попробуйте чуть позже.")
+		a.loginPage(w, r, http.StatusTooManyRequests, "loginRateLimit")
 		return
 	}
 	password := r.PostForm.Get("password")
@@ -156,7 +159,7 @@ func (a *application) passwordSignIn(w http.ResponseWriter, r *http.Request) {
 	valid = same(a.password.username, r.PostForm.Get("username")) && valid
 	done(!valid)
 	if !valid {
-		a.loginPage(w, http.StatusUnauthorized, "Неверный логин или пароль.")
+		a.loginPage(w, r, http.StatusUnauthorized, "incorrectCredentials")
 		return
 	}
 	setLoginCSRFCookie(w, "", -1)

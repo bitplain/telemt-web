@@ -47,7 +47,7 @@
   input:not([type=hidden]):focus-visible { border-color: var(--accent); outline-offset: 1px; }
   #name, #issued-link { font-family: var(--mono); font-size: .9rem; }
 
-  button, a.primary {
+  button, a.primary, a.language-switch {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -87,7 +87,8 @@
   .mark { font-size: 1.12rem; line-height: 1.17; font-weight: 700; letter-spacing: -.013em; }
   .mark span { margin-inline-start: .16rem; color: var(--accent); font-weight: 650; }
   .host { margin-top: .28rem; color: var(--muted); font: .76rem/1.25 var(--mono); overflow-wrap: anywhere; }
-  .topbar button { min-height: 2.35rem; }
+  .topbar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
+  .topbar button, a.language-switch { min-height: 2.35rem; }
 
   .dashboard {
     display: grid;
@@ -166,7 +167,14 @@
 
   .login-page { display: grid; align-content: start; justify-items: center; padding: min(16vh, 9rem) 1rem 2rem; }
   .login { width: min(100%, 28rem); box-shadow: 0 12px 35px #07070c48; }
-  .login-heading { padding: 1.12rem 1.35rem; border-bottom: 1px solid var(--hairline); }
+  .login-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    padding: 1.12rem 1.35rem;
+    border-bottom: 1px solid var(--hairline);
+  }
   .login-form { padding: 1.38rem 1.35rem; }
   .login-form h1 { margin-bottom: 1.05rem; font-size: 1.7rem; }
   .login-form .notice { margin-bottom: .85rem; }
@@ -215,7 +223,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    button, a.primary { transition: none; }
+    button, a.primary, a.language-switch { transition: none; }
   }
 </style>
 {{end}}

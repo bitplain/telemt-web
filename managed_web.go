@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -16,6 +17,54 @@ import (
 
 	"github.com/nx-panel/addon-kit/web"
 )
+
+var managedWEBHealthClient = &http.Client{
+	Transport: &http.Transport{
+		DisableKeepAlives:      true,
+		DisableCompression:     true,
+		MaxResponseHeaderBytes: 16 << 10,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	Timeout:       time.Second,
+}
+
+func (config runtimeConfig) checkHealth(ctx context.Context) error {
+	if err := config.telemt.checkHealth(ctx); err != nil {
+		return err
+	}
+	if config.webUpstream == nil {
+		return nil
+	}
+
+	// A plain GET to the managed vhost serves the installer's local static site.
+	// Without a bridge query or credentials, the request cannot open a carrier.
+	unavailable := errors.New("Telemt WEB upstream is unavailable")
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, config.webUpstream.String()+"/", nil)
+	if err != nil {
+		return unavailable
+	}
+	request.Host = config.telemt.webHost
+	request.Header.Set("X-Forwarded-For", "127.0.0.1")
+	response, err := managedWEBHealthClient.Do(request)
+	if err != nil {
+		return unavailable
+	}
+	defer response.Body.Close()
+
+	unexpected := errors.New("Telemt WEB upstream returned an unexpected response")
+	if response.StatusCode != http.StatusOK {
+		return unexpected
+	}
+	const bodyLimit = 64 << 10
+	body, err := io.ReadAll(io.LimitReader(response.Body, bodyLimit+1))
+	if err != nil {
+		return unavailable
+	}
+	if len(body) > bodyLimit || !bytes.Contains(body, []byte("Site available")) {
+		return unexpected
+	}
+	return nil
+}
 
 func managedWEBProxy(host string, upstream *url.URL) http.Handler {
 	proxy := &httputil.ReverseProxy{

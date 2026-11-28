@@ -1,5 +1,41 @@
 "use strict";
 
+const messages = document.documentElement.lang === "ru" ? {
+  locale: "ru-RU",
+  linkCopied: "Ссылка скопирована",
+  linkSelected: "Ссылка выделена для копирования",
+  confirmDisable: (name) => `Отключить профиль «${name}»? Открытые соединения оборвутся.`,
+  sessionWords: { one: "сеанс", few: "сеанса", many: "сеансов", other: "сеанса" },
+  units: ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ", "ЭБ"],
+  noSessions: "Нет сеансов",
+  unavailable: "Недоступно",
+  historyUnavailable: "История трафика пока недоступна",
+  historySince: (start) => `Учёт с ${start}`,
+  historyLastSaved: (time, timeZone) => `Последняя запись ${time} ${timeZone}`,
+  invalidPeriods: "Проверьте формат дня и месяца",
+  refreshed: "Данные обновлены",
+  refreshedAt: (time, timeZone) => `Обновлено в ${time} ${timeZone}`,
+  signInAgain: "Войдите снова, чтобы обновить данные",
+  refreshFailed: "Не удалось обновить данные",
+} : {
+  locale: "en-US",
+  linkCopied: "Link copied",
+  linkSelected: "Link selected for copying",
+  confirmDisable: (name) => `Disable profile “${name}”? Open connections will be dropped.`,
+  sessionWords: { one: "session", other: "sessions" },
+  units: ["B", "KB", "MB", "GB", "TB", "PB", "EB"],
+  noSessions: "No sessions",
+  unavailable: "Unavailable",
+  historyUnavailable: "Traffic history is not available yet",
+  historySince: (start) => `Tracking since ${start}`,
+  historyLastSaved: (time, timeZone) => `Last saved ${time} ${timeZone}`,
+  invalidPeriods: "Check the day and month formats",
+  refreshed: "Data refreshed",
+  refreshedAt: (time, timeZone) => `Updated at ${time} ${timeZone}`,
+  signInAgain: "Sign in again to refresh the data",
+  refreshFailed: "Could not refresh the data",
+};
+
 const copyButton = document.getElementById("copy-link");
 const issuedLink = document.getElementById("issued-link");
 const copyStatus = document.getElementById("copy-status");
@@ -9,11 +45,11 @@ if (copyButton && issuedLink && copyStatus) {
   copyButton.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(issuedLink.value);
-      copyStatus.textContent = "Ссылка скопирована";
+      copyStatus.textContent = messages.linkCopied;
     } catch {
       issuedLink.focus();
       issuedLink.select();
-      copyStatus.textContent = "Ссылка выделена для копирования";
+      copyStatus.textContent = messages.linkSelected;
     }
   });
 }
@@ -21,7 +57,7 @@ if (copyButton && issuedLink && copyStatus) {
 for (const form of document.querySelectorAll("form[data-disable-profile]")) {
   form.addEventListener("submit", (event) => {
     const name = form.dataset.disableProfile;
-    if (!window.confirm(`Отключить профиль «${name}»? Открытые соединения оборвутся.`)) {
+    if (!window.confirm(messages.confirmDisable(name))) {
       event.preventDefault();
     }
   });
@@ -37,19 +73,21 @@ if (statsStatus && statsPeriods && profileRows.length > 0) {
     { key: "day", input: document.getElementById("stats-day"), selected: "" },
     { key: "month", input: document.getElementById("stats-month"), selected: "" },
   ];
-  const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
-  const integer = new Intl.NumberFormat("ru-RU");
+  const { locale, sessionWords, units } = messages;
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const integer = new Intl.NumberFormat(locale);
   let timeZone = statsPeriods.dataset.timeZone;
   try {
-    new Intl.DateTimeFormat("ru-RU", { timeZone });
+    new Intl.DateTimeFormat(locale, { timeZone });
   } catch {
     timeZone = "UTC";
   }
-  const clock = new Intl.DateTimeFormat("ru-RU", { timeStyle: "medium", timeZone });
-  const dateAndTime = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium", timeZone });
-  const plural = new Intl.PluralRules("ru-RU");
-  const sessionWords = { one: "сеанс", few: "сеанса", many: "сеансов", other: "сеанса" };
-  const units = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ", "ЭБ"];
+  const clock = new Intl.DateTimeFormat(locale, { timeStyle: "medium", timeZone });
+  const dateAndTime = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium", timeZone });
+  const plural = new Intl.PluralRules(locale);
+  const calendarDate = new Intl.DateTimeFormat(locale, {
+    year: "numeric", month: "2-digit", day: "2-digit", timeZone: "UTC",
+  });
   let refreshTimer;
   let inFlight;
   let selectionVersion = 0;
@@ -68,18 +106,18 @@ if (statsStatus && statsPeriods && profileRows.length > 0) {
       unit += 1;
     }
     element.textContent = `${number.format(value)} ${units[unit]}`;
-    element.title = `${integer.format(bytes)} Б`;
+    element.title = `${integer.format(bytes)} ${units[0]}`;
   }
 
   function showSessions(element, count) {
     const active = Number.isInteger(count) && count > 0;
     element.dataset.active = active;
     if (active) {
-      element.textContent = `${integer.format(count)} ${sessionWords[plural.select(count)]}`;
+      element.textContent = `${integer.format(count)} ${sessionWords[plural.select(count)] ?? sessionWords.other}`;
     } else if (count === 0) {
-      element.textContent = "Нет сеансов";
+      element.textContent = messages.noSessions;
     } else {
-      element.textContent = "Недоступно";
+      element.textContent = messages.unavailable;
     }
   }
 
@@ -92,18 +130,17 @@ if (statsStatus && statsPeriods && profileRows.length > 0) {
   }));
 
   function showHistory(since, updatedAt) {
-    if (typeof since !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(since)) {
-      statsHistory.textContent = "История трафика пока недоступна";
+    const start = typeof since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(since) ? Date.parse(since) : NaN;
+    const saved = typeof updatedAt === "string" ? Date.parse(updatedAt) : NaN;
+    if (!Number.isFinite(start) || !Number.isFinite(saved)) {
+      statsHistory.textContent = messages.historyUnavailable;
       return;
     }
-    const start = since.split("-").reverse().join(".");
-    const saved = typeof updatedAt === "string" ? Date.parse(updatedAt) : NaN;
-    if (!Number.isFinite(saved)) {
-      statsHistory.textContent = "История трафика пока недоступна";
-    } else if (Date.now() - saved > 60000) {
-      statsHistory.textContent = `Учёт с ${start}. Последняя запись ${dateAndTime.format(saved)} ${timeZone}`;
+    const tracking = messages.historySince(calendarDate.format(start));
+    if (Date.now() - saved > 60000) {
+      statsHistory.textContent = `${tracking}. ${messages.historyLastSaved(dateAndTime.format(saved), timeZone)}`;
     } else {
-      statsHistory.textContent = `Учёт с ${start}`;
+      statsHistory.textContent = tracking;
     }
   }
 
@@ -112,7 +149,7 @@ if (statsStatus && statsPeriods && profileRows.length > 0) {
       return;
     }
     if (periods.some(({ input }) => !input.checkValidity())) {
-      statsStatus.textContent = "Проверь формат дня и месяца";
+      statsStatus.textContent = messages.invalidPeriods;
       return;
     }
     const controller = new AbortController();
@@ -156,7 +193,7 @@ if (statsStatus && statsPeriods && profileRows.length > 0) {
       }
       showHistory(data.historySince, data.historyUpdatedAt);
       const time = new Date(data.updatedAt);
-      statsStatus.textContent = Number.isNaN(time.getTime()) ? "Данные обновлены" : `Обновлено в ${clock.format(time)} ${timeZone}`;
+      statsStatus.textContent = Number.isNaN(time.getTime()) ? messages.refreshed : messages.refreshedAt(clock.format(time), timeZone);
     } catch {
       if (version !== selectionVersion && !sessionExpired) {
         return;
@@ -164,7 +201,7 @@ if (statsStatus && statsPeriods && profileRows.length > 0) {
       for (const row of metrics) {
         showSessions(row.sessions, null);
       }
-      statsStatus.textContent = sessionExpired ? "Войди снова для обновления данных" : "Не удалось обновить данные";
+      statsStatus.textContent = sessionExpired ? messages.signInAgain : messages.refreshFailed;
     } finally {
       window.clearTimeout(timeout);
       inFlight = null;
