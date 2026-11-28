@@ -2,6 +2,20 @@ Third-party license and patent notices for Telemt WEB binaries.
 The embedded IANA Time Zone Database is in the public domain.
 
 ========================================================================
+Telemt 3.5.17 (unmodified upstream Linux binaries)
+========================================================================
+
+Copyright (c) 2026 Telemt
+
+The Telemt Public License accompanies these binaries as TELEMT-LICENSE.txt
+inside each architecture archive. This independent addon is published by
+Bitplain and has no affiliation with or endorsement by the Telemt project.
+
+Source: https://github.com/telemt/telemt/tree/66708d2866f3f3a4541c4fa67984d408e71a8af4
+Build: https://github.com/telemt/telemt/blob/3.5.17/.github/workflows/release.yml
+Upstream binary release: https://github.com/telemt/telemt/releases/tag/3.5.17
+
+========================================================================
 Go standard library (Go 1.27.4)
 ========================================================================
 

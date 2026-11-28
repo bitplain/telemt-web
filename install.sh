@@ -104,12 +104,9 @@ PROXY_SEED = "telemt-seed.toml"
 PROXY_DECOY = "telemt-site"
 DECOY_MARKER = "Site available"
 TELEMT_VERSION = "3.5.17"
+TELEMT_ARCHIVE = f"telemt-{TELEMT_VERSION}.tar.gz"
+TELEMT_LICENSE = "TELEMT-LICENSE.txt"
 PROXY_BINARY = f"managed-telemt-{TELEMT_VERSION}"
-# Checksums of the official portable Linux release assets.
-TELEMT_ASSETS = {
-    "x86_64": ("telemt-x86_64-linux-musl.tar.gz", "f1591635849e0aad31f147692b21726da2f49499aae3ece79f8760c92925133a"),
-    "aarch64": ("telemt-aarch64-linux-musl.tar.gz", "c80b0159b41cf410b2a87cf62676d67a16a537bd7207602b60dd9ce56e14d1f6"),
-}
 BINARY = "telemt-web"
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
 DIGEST = re.compile(r"[a-fA-F0-9]{64}")
@@ -305,8 +302,8 @@ def archive_digest(path):
     return digest.hexdigest()
 
 
-def read_checksums(path, name):
-    for line in path.read_text().splitlines():
+def read_checksums(contents, name):
+    for line in contents.decode("utf-8").splitlines():
         fields = line.split()
         if len(fields) == 2 and fields[1].removeprefix("*") == name:
             return fields[0]
@@ -318,12 +315,8 @@ def download(url, target, limit):
                 "--max-time", "180", "--max-filesize", str(limit), "--output", str(target), url)
 
 
-def verified_remote_checksum(release, name, stage):
+def verified_checksum(sums, encoded_signature, name, stage):
     openssl = ensure_openssl()
-    sums = stage / "SHA256SUMS"
-    encoded_signature = stage / "SHA256SUMS.sig"
-    download(f"{release}/SHA256SUMS", sums, 65536)
-    download(f"{release}/SHA256SUMS.sig", encoded_signature, 1024)
     try:
         signature = base64.b64decode(encoded_signature.read_bytes().strip(), validate=True)
     except binascii.Error:
@@ -334,7 +327,8 @@ def verified_remote_checksum(release, name, stage):
     # DER SubjectPublicKeyInfo for an Ed25519 public key (RFC 8410).
     key.write_bytes(bytes.fromhex("302a300506032b6570032100") + base64.b64decode(RELEASE_PUBLIC_KEY))
     payload = stage / "signed-checksums"
-    payload.write_bytes(b"nx-addon SHA256SUMS v1\n" + sums.read_bytes())
+    checksums = sums.read_bytes()
+    payload.write_bytes(b"nx-addon SHA256SUMS v1\n" + checksums)
     sig = stage / "release-signature"
     sig.write_bytes(signature)
     verified = subprocess.run(
@@ -344,7 +338,7 @@ def verified_remote_checksum(release, name, stage):
     )
     if verified.returncode != 0:
         raise InstallError("release checksum signature did not match the developer key")
-    return read_checksums(sums, name)
+    return read_checksums(checksums, name)
 
 
 def stage_package(args, base, repo, stage):
@@ -360,7 +354,7 @@ def stage_package(args, base, repo, stage):
             raise InstallError("--binary-file requires --sha256")
         shutil.copyfile(args.binary_file, source)
     elif local.is_file():
-        expected = expected or read_checksums(base / "SHA256SUMS", name)
+        expected = expected or verified_checksum(base / "SHA256SUMS", base / "SHA256SUMS.sig", name, stage)
         shutil.copyfile(local, source)
     else:
         if not args.version:
@@ -373,21 +367,25 @@ def stage_package(args, base, repo, stage):
                 raise InstallError("the latest GitHub release has an invalid version tag")
             args.version = tag
         release = f"https://github.com/{repo}/releases/download/{args.version}"
-        expected = expected or verified_remote_checksum(release, name, stage)
+        if not expected:
+            sums = stage / "SHA256SUMS"
+            signature = stage / "SHA256SUMS.sig"
+            download(f"{release}/SHA256SUMS", sums, 65536)
+            download(f"{release}/SHA256SUMS.sig", signature, 1024)
+            expected = verified_checksum(sums, signature, name, stage)
         download(f"{release}/{name}", source, 52428800)
     if not DIGEST.fullmatch(expected) or not hmac.compare_digest(archive_digest(source), expected.lower()):
         raise InstallError("binary package checksum did not match")
+    remaining = {BINARY: 50 * 1024 * 1024, TELEMT_ARCHIVE: 50 * 1024 * 1024, TELEMT_LICENSE: 64 * 1024}
     with tarfile.open(source, "r:gz") as archive:
-        member = archive.next()
-        if (
-            member is None or member.name != BINARY or not member.isfile()
-            or not 0 < member.size <= 50 * 1024 * 1024
-        ):
-            raise InstallError("expected a package containing a single Telemt WEB binary")
-        with archive.extractfile(member) as data, (stage / BINARY).open("wb") as executable:
-            shutil.copyfileobj(data, executable)
-        if archive.next() is not None:
-            raise InstallError("unexpected file in binary package")
+        for member in archive:
+            limit = remaining.pop(member.name, 0)
+            if not member.isfile() or not 0 < member.size <= limit:
+                raise InstallError("unexpected file in binary package")
+            with archive.extractfile(member) as data, (stage / member.name).open("wb") as output:
+                shutil.copyfileobj(data, output)
+    if remaining:
+        raise InstallError("incomplete binary package; use the installer and archive from the same release")
     source.unlink()
     (stage / BINARY).chmod(0o755)
 
@@ -602,7 +600,7 @@ def configure_acme(config, managed):
             raise InstallError("private ACME directory must be an HTTPS URL without credentials or a fragment")
 
 
-def stage_telemt(stage, base, old, config):
+def stage_telemt(stage, old, config):
     seed = stage / PROXY_SEED
     if old is not None:
         shutil.copyfile(old / PROXY_SEED, seed)
@@ -678,27 +676,16 @@ max_streams_per_session = 64
     index.write_text(f"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{DECOY_MARKER}</title><h1>{DECOY_MARKER}</h1></html>\n", encoding="utf-8")
     index.chmod(0o644)
     binary = stage / PROXY_BINARY
-    if old is not None and (old / PROXY_BINARY).is_file():
-        shutil.copyfile(old / PROXY_BINARY, binary)
-    else:
-        asset, checksum = TELEMT_ASSETS[os.uname().machine]
-        archive = stage / "telemt-upstream.tar.gz"
-        if (base / asset).is_file():
-            shutil.copyfile(base / asset, archive)
-        else:
-            download(f"https://github.com/telemt/telemt/releases/download/{TELEMT_VERSION}/{asset}", archive, 50 * 1024 * 1024)
-        if not hmac.compare_digest(archive_digest(archive), checksum):
-            raise InstallError("the upstream Telemt archive does not match its pinned checksum")
-        with tarfile.open(archive, "r:gz") as package:
-            member = package.next()
-            if member is None or member.name != "telemt" or not member.isfile() or not 0 < member.size <= 50 * 1024 * 1024:
-                raise InstallError("expected a single binary in the upstream Telemt archive")
-            with package.extractfile(member) as data, binary.open("wb") as output:
-                shutil.copyfileobj(data, output)
-            if package.next() is not None:
-                raise InstallError("unexpected file in the upstream Telemt archive")
-        archive.unlink()
+    with tarfile.open(stage / TELEMT_ARCHIVE, "r:gz") as package:
+        member = package.next()
+        if member is None or member.name != "telemt" or not member.isfile() or not 0 < member.size <= 50 * 1024 * 1024:
+            raise InstallError("expected a single binary in the bundled Telemt archive")
+        with package.extractfile(member) as data, binary.open("wb") as output:
+            shutil.copyfileobj(data, output)
+        if package.next() is not None:
+            raise InstallError("unexpected file in the bundled Telemt archive")
     binary.chmod(0o755)
+    (stage / TELEMT_LICENSE).chmod(0o644)
 
 
 def install_decoy(stage):
@@ -1086,8 +1073,11 @@ def install(args, base, repo):
                 raise InstallError("managed Telemt service or state already exists; use a clean host or restore its addon configuration")
             proxy_backup = PROXY_UNIT_PATH.read_bytes() if PROXY_UNIT_PATH.is_file() else None
             proxy_was_active = subprocess.run(["systemctl", "is-active", "--quiet", PROXY_UNIT]).returncode == 0
-            stage_telemt(stage, base, old, private_json(stage / "config.json"))
+            stage_telemt(stage, old, private_json(stage / "config.json"))
             created_decoy = install_decoy(stage)
+        else:
+            (stage / TELEMT_LICENSE).unlink()
+        (stage / TELEMT_ARCHIVE).unlink()
         stage.chmod(0o755)
         switching = True
         switch_current(stage)

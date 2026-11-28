@@ -30,7 +30,9 @@ You can enable GitHub sign-in on its own or alongside password sign-in. In your 
 
 Select a clean Linux server and set the Telemt mode to `new`. Enter the admin domain and a separate WEB proxy domain. Both A records must point to the selected server. For automatic HTTPS, keep `acme-http` and accept the certificate issuer’s terms. The server needs inbound TCP 80 and 443 and the selected admin port, TCP 8090 by default. If the WEB domain has multiple A records or the server is behind NAT, enter its exact public IPv4 address in the wizard.
 
-The installer downloads a verified Telemt 3.5.17 build, starts it as a separate service, and creates a WEB vhost, a local Control API, and the first profile, `nx-first-web`. The addon obtains and renews TLS certificates for both domains. After registration, open the addon and click **Ссылка и QR** next to `nx-first-web`. The server needs access to GitHub to download Telemt even if NX uploads the addon files over SSH. It also needs access to ACME to obtain certificates. If NX already has a certificate covering both domains, you can choose `panel` mode instead of ACME.
+Each signed archive includes an unmodified Telemt 3.5.17 build from the upstream project. The installer starts it as a separate service and creates a WEB vhost, a local Control API, and the first profile, `nx-first-web`. The addon obtains and renews TLS certificates for both domains. After registration, open the addon and click **Ссылка и QR** next to `nx-first-web`.
+
+For SSH installation with **The panel brings them**, NX downloads and verifies the release and uploads it to the server. The target server needs no access to GitHub in this mode. It still needs access to Telegram, ACME for automatic certificates, and system repositories for any missing dependencies. If NX already has a certificate covering both domains, you can choose `panel` mode instead of ACME.
 
 [ACME challenges for certificate issuance](https://letsencrypt.org/docs/challenge-types/)
 
@@ -87,7 +89,7 @@ Register a custom addon under **Services → Addons** and enter its HTTPS addres
 
 To apply changes to a manual configuration, pass `--config /etc/nx-addon-telemt-web/config.json` to the installer. For a separate binary archive, pass `--binary-file FILE --sha256 HASH` with a trusted checksum. An installation from the bundle reuses saved settings. Updates through the NX wizard preserve history and registration. The installer checks service health and restores the previous release if the check fails.
 
-The installer, when downloaded separately, fetches the latest release from GitHub. Before starting the service, it verifies the signature on `SHA256SUMS` against Bitplain’s public key and checks the archive’s SHA-256 checksum. To select a specific release, add `--version v0.5.2`.
+The installer, when downloaded separately, fetches the latest release from GitHub. When NX does not supply a checksum, the installer verifies `SHA256SUMS.sig` against Bitplain’s public key before using the archive’s SHA-256 checksum, including when the package files are local. Use the installer and archive from the same release. To pin this release, add `--version v0.5.3`.
 
 History and registration files are in `/var/lib/nx-addon-telemt-web`. The command `sudo sh ./install.sh --uninstall` stops and removes the service while preserving settings and history. Use `sudo journalctl -u nx-addon-telemt-web.service` for diagnostics.
 
@@ -102,9 +104,11 @@ To remove addon data as well, pass `--uninstall --purge` or select **Delete its 
 
 The v0.5.2 checks ran on Ubuntu 24.04 ARM64 and Ubuntu 24.04 amd64 under QEMU. They used the signed installer and a test ACME CA. The ARM64 test covered the upgrade from v0.5.1. The clean amd64 test covered HTTPS, password sign-in, the first QR code, and a real Telegram response through the proxy. Both runs checked read-only detection, data retention on uninstall, and preservation of an independent Telemt service on purge.
 
+For v0.5.3, an Ubuntu 24.04 ARM64 VM with GitHub access blocked verified a fresh install from the uploaded archive and an upgrade from v0.5.2. QR codes matched the WEB links, Telegram returned a live protocol response, and the upgrade preserved the links and traffic history. A regular uninstall kept the saved data. Purge removed the managed Telemt instance and kept the original manual configuration. In stock NX 0.2.1, the manual registration and **Open** button were tested. Automatic SSH actions require a trusted catalogue listing.
+
 ## Build and publish
 
-You need the Go version specified in `go.mod`, Python 3, and tar.
+You need the Go version specified in `go.mod`, Python 3, tar, and curl. The build script downloads the pinned upstream archives and license, checks their SHA-256 digests, and includes them in the corresponding release archives.
 
 ```sh
 go test ./...
@@ -119,4 +123,4 @@ Sign the manifest before building, then sign `SHA256SUMS` with the same key. The
 
 ## License
 
-Telemt WEB © 2026 Bitplain. The source code is distributed under the [MIT License](LICENSE). Dependency licenses are listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+Telemt WEB is an independent addon by Bitplain. Its source code is distributed under the [MIT License](LICENSE). The bundled Telemt binary is unmodified and remains under the [Telemt Public License](https://github.com/telemt/telemt/blob/3.5.17/LICENSE), included as `TELEMT-LICENSE.txt` in each archive. Dependency licenses and upstream source and build information are listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
